@@ -12,6 +12,50 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 - **Commands:** `/location`, `/today`, `/tomorrow`, `/stop`, `/help`.
 - **Always up to date:** the schedule is fetched monthly as a backup and again the day before. If Kemenag changes a time, the newer one wins and the change is logged.
 
+## What the messages look like
+
+Examples for Kelapa Gading, Jakarta Utara.
+
+**30 minutes before** each time:
+
+> ⏰ **Maghrib** in 30 minutes, at 18:04 WIB.<br/>
+> *Kelapa Gading*
+
+> ⏰ **Sunrise** in 30 minutes, at 05:29 WIB. Pray Subuh before then if you haven't yet.<br/>
+> *Kelapa Gading*
+
+**When it starts.** The five obligatory prayers:
+
+> 🕌 It's time for **Maghrib** prayer – 18:04 WIB.<br/>
+> *Kelapa Gading*
+
+The other three times have their own wording:
+
+> 🌙 **Imsak** – 03:59 WIB. Stop eating and drinking if you're fasting.
+
+> 🌅 **Sunrise** – 05:29 WIB. Subuh time has ended.
+
+> ☀️ **Duha** time has started – 05:58 WIB.
+
+**Every night at 21:00:**
+
+> 🌙 **Tomorrow's schedule**<br/>
+> **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta**<br/>
+> Monday, 14 December 2026 (WIB)
+> ```
+> Imsak    03:59
+> Subuh    04:09
+> Sunrise  05:29
+> Duha     05:58
+> Dzuhur   11:50
+> Ashar    15:16
+> Maghrib  18:04
+> Isya     19:19
+> ```
+> *Source: Kemenag RI (sihat.kemenag.go.id)*
+
+`/today` and `/tomorrow` send the same schedule on request.
+
 ## The big picture
 
 The bot and the scheduled jobs run on a small VPS in Jakarta. All data lives in Supabase Postgres and is modelled with dbt, so the server keeps no state and can be rebuilt from this repo.
@@ -215,7 +259,7 @@ flowchart TD
 
 - **Never twice:** `app.deliveries` has a unique key on chat, kind and ref, and a message is claimed before it is sent. A restart, or two copies of the bot, cannot send the same reminder twice.
 - **Never late:** if the bot was down, reminders more than 5 minutes old are skipped instead of arriving at the wrong time.
-- **Message examples:** "⏰ **Maghrib** in 30 minutes, at 18:04 WIB." and "🕌 It's time for **Maghrib** prayer – 18:04 WIB."
+- **Wording:** see [What the messages look like](#what-the-messages-look-like).
 
 ### A day for one subscriber
 
