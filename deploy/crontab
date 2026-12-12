@@ -1,0 +1,10 @@
+# crontab for the `prayer` user (server time zone: Asia/Jakarta).
+# Install: crontab -u prayer deploy/crontab
+PATH=/opt/prayer/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+# Tomorrow's schedule. 18:00 WIB lands before the 21:00 nightly message in every
+# zone (21:00 WIT = 19:00 WIB).
+0 18 * * *  /opt/prayer/app/deploy/run-job.sh daily
+
+# Next month's schedule as a backup, on the 25th.
+0 3 25 * *  /opt/prayer/app/deploy/run-job.sh monthly

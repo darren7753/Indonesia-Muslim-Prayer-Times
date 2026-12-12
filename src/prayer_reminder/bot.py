@@ -15,6 +15,7 @@ Flow when someone subscribes:
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import html
 import logging
 import os
@@ -111,6 +112,8 @@ class DbtRefresher:
     """
 
     SELECT = ("+dm_jadwal_salat", "+dm_wilayah")
+    # Shared with deploy/run-job.sh so cron and the bot never build at once.
+    LOCK_FILE = "/tmp/prayer-dbt.lock"
 
     def __init__(self) -> None:
         self._pending = False
@@ -131,18 +134,29 @@ class DbtRefresher:
         if not dbt.exists():
             log.warning("dbt not found next to %s; skipping refresh", sys.executable)
             return
+        lock = await asyncio.to_thread(self._acquire_lock)
         started = datetime.now()
-        proc = await asyncio.create_subprocess_exec(
-            str(dbt), "build", "--select", *self.SELECT,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=os.environ.copy(),
-        )
-        out, _ = await proc.communicate()
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                str(dbt), "build", "--select", *self.SELECT,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=os.environ.copy(),
+            )
+            out, _ = await proc.communicate()
+        finally:
+            lock.close()
         secs = (datetime.now() - started).total_seconds()
         if proc.returncode == 0:
             log.info("dbt build ok in %.0fs", secs)
         else:
             log.error("dbt build failed (exit %s) in %.0fs:\n%s", proc.returncode, secs,
                       out.decode(errors="replace")[-3000:])
+
+
+    @classmethod
+    def _acquire_lock(cls):
+        f = open(cls.LOCK_FILE, "w")  # noqa: SIM115 - held until the build ends
+        fcntl.flock(f, fcntl.LOCK_EX)
+        return f
 
 
 def backfill_months(pool: ConnectionPool, wilayah_id: int, today: date) -> int:
