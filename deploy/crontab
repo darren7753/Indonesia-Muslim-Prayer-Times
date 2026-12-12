@@ -8,3 +8,6 @@ PATH=/opt/prayer/.local/bin:/usr/local/bin:/usr/bin:/bin
 
 # Next month's schedule as a backup, on the 25th.
 0 3 25 * *  /opt/prayer/app/deploy/run-job.sh monthly
+
+# Alert when the reminder sender stops running (and when it recovers).
+*/5 * * * *  /opt/prayer/app/deploy/healthcheck.sh

@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 
 from psycopg_pool import ConnectionPool
 from telegram.constants import ParseMode
@@ -33,6 +34,8 @@ log = logging.getLogger("prayer_reminder.sender")
 
 GRACE_MINUTES = 5
 SEND_INTERVAL_SECONDS = 0.05  # stay far below Telegram's ~30 messages/second
+# Touched after every successful run; deploy/healthcheck.sh alerts when it goes stale.
+HEARTBEAT = Path("logs/sender.heartbeat")
 
 
 async def send_due(ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -51,6 +54,9 @@ async def send_due(ctx: ContextTypes.DEFAULT_TYPE) -> None:
         text = format_schedule(n["label"], n["besok"], n["zona_kode"], times, title="🌙 <b>Tomorrow's schedule</b>")
         await _deliver(ctx, pool, n["chat_id"], "nightly_schedule", n["besok"].isoformat(), n["wilayah_id"],
                        n["scheduled_for"], text)
+
+    HEARTBEAT.parent.mkdir(exist_ok=True)
+    HEARTBEAT.touch()
 
 
 def _load_due(pool: ConnectionPool) -> tuple[list[dict], list[dict]]:
