@@ -1,0 +1,15 @@
+# Every value comes from the environment (.env); never put credentials here.
+# Run from the repo root:  uv run --env-file .env dbt build
+prayer_reminder:
+  target: prod
+  outputs:
+    prod:
+      type: postgres
+      host: "{{ env_var('DBT_POSTGRES_HOST') }}"
+      port: "{{ env_var('DBT_POSTGRES_PORT', '5432') | int }}"
+      user: "{{ env_var('DBT_POSTGRES_USER') }}"
+      password: "{{ env_var('DBT_POSTGRES_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_POSTGRES_DB') }}"
+      schema: analytics
+      sslmode: require
+      threads: 4

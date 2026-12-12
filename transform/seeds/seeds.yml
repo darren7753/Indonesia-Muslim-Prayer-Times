@@ -1,0 +1,30 @@
+version: 2
+
+seeds:
+  - name: ref_zona_waktu
+    description: "Indonesia's three time zones, keyed by the `zona` value Kemenag returns (UTC offset in hours)."
+    config:
+      column_types: {zona: smallint, zona_kode: text, timezone: text}
+    columns:
+      - name: zona
+        description: "UTC offset in hours as returned by Kemenag (7, 8 or 9)."
+        data_tests: [unique, not_null]
+      - name: zona_kode
+        description: "Indonesian abbreviation: WIB, WITA or WIT."
+      - name: timezone
+        description: "IANA time zone name, used to turn local prayer times into timestamps."
+        data_tests: [not_null]
+
+  - name: ref_waktu_salat
+    description: "The 8 time entries Kemenag publishes per day, in chronological order."
+    config:
+      column_types: {waktu: text, urutan: smallint, is_fardhu: boolean}
+    columns:
+      - name: waktu
+        description: "Name exactly as Kemenag returns it."
+        data_tests: [unique, not_null]
+      - name: urutan
+        description: "Position in the day (1 = Imsak ... 8 = Isya)."
+        data_tests: [unique, not_null]
+      - name: is_fardhu
+        description: "True for the five obligatory prayers."

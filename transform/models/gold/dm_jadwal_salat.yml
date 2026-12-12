@@ -1,0 +1,68 @@
+version: 2
+
+models:
+  - name: dm_jadwal_salat
+    description: "Prayer schedule served to the Telegram bot: one row per region, day and time entry, with names and an absolute timestamp."
+    columns:
+      - name: jadwal_key
+        data_type: text
+        description: "Surrogate key of (wilayah_id, tanggal, waktu); same as fact_jadwal."
+        constraints:
+          - type: not_null
+          - type: unique
+        data_tests: [unique]
+      - name: wilayah_id
+        data_type: integer
+        description: "Region id."
+        constraints:
+          - type: not_null
+      - name: wilayah_label
+        data_type: text
+        description: "Region name with its regency and province."
+      - name: wilayah_nama
+        data_type: text
+        description: "Region name."
+      - name: kabupaten_nama
+        data_type: text
+        description: "Regency/city name."
+      - name: provinsi_nama
+        data_type: text
+        description: "Province name."
+      - name: tanggal
+        data_type: date
+        description: "Calendar date, local time."
+        constraints:
+          - type: not_null
+      - name: waktu
+        data_type: text
+        description: "Imsak, Subuh, Terbit, Duha, Dzuhur, Ashar, Maghrib or Isya."
+        constraints:
+          - type: not_null
+      - name: urutan
+        data_type: smallint
+        description: "Position in the day, 1 to 8."
+      - name: is_fardhu
+        data_type: boolean
+        description: "True for the five obligatory prayers (the ones to remind about by default)."
+      - name: jam
+        data_type: time without time zone
+        description: "Local time, as published by Kemenag."
+        constraints:
+          - type: not_null
+      - name: jadwal_at
+        data_type: timestamp with time zone
+        description: "The same moment as an absolute timestamp (tanggal + jam in the region's time zone)."
+        constraints:
+          - type: not_null
+      - name: zona_kode
+        data_type: text
+        description: "WIB, WITA or WIT."
+      - name: timezone
+        data_type: text
+        description: "IANA time zone."
+      - name: sumber
+        data_type: text
+        description: "harian (daily value) or bulanan (monthly fallback)."
+      - name: is_berbeda
+        data_type: boolean
+        description: "True when the daily value differed from the monthly one."

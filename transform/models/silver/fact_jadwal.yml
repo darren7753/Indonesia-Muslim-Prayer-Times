@@ -1,0 +1,74 @@
+version: 2
+
+models:
+  - name: fact_jadwal
+    description: "Final prayer schedule: one row per region, day and time entry. Uses the latest daily value, falling back to the latest monthly value."
+    columns:
+      - name: jadwal_key
+        description: "Surrogate key of (wilayah_id, tanggal, waktu)."
+        data_tests: [unique, not_null]
+      - name: wilayah_id
+        description: "Region id."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_wilayah')
+                field: wilayah_id
+      - name: tanggal
+        description: "Calendar date, local time."
+        data_tests: [not_null]
+      - name: waktu
+        description: "Time entry name (Imsak ... Isya)."
+        data_tests: [not_null]
+      - name: urutan
+        description: "Position in the day, 1 (Imsak) to 8 (Isya)."
+        data_tests: [not_null]
+      - name: is_fardhu
+        description: "True for the five obligatory prayers."
+        data_tests: [not_null]
+      - name: jam
+        description: "Local time to use."
+        data_tests: [not_null]
+      - name: sumber
+        description: "Where `jam` came from: harian (daily) or bulanan (monthly fallback)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["harian", "bulanan"]
+      - name: jam_bulanan
+        description: "Latest value from the monthly endpoint."
+      - name: jam_harian
+        description: "Latest value from the daily endpoint."
+      - name: is_berbeda
+        description: "True when both values exist and differ (the daily value was used)."
+      - name: bulanan_fetched_at
+        description: "When `jam_bulanan` was fetched."
+      - name: harian_fetched_at
+        description: "When `jam_harian` was fetched."
+
+unit_tests:
+  - name: test_fact_jadwal_daily_overrides_monthly
+    description: "Daily wins when present; monthly is the fallback; the newest fetch of each source is used."
+    model: fact_jadwal
+    given:
+      - input: ref('int_jadwal_observasi')
+        rows:
+          # Subuh: monthly says 04:09, daily says 04:10 -> daily wins, flagged.
+          - {sumber: bulanan, fetch_id: 1, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Subuh, jam: '04:09:00', fetched_at: '2026-11-25 20:00:00+07'}
+          - {sumber: harian,  fetch_id: 7, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Subuh, jam: '04:10:00', fetched_at: '2026-12-12 20:00:00+07'}
+          # Dzuhur: only monthly -> fallback.
+          - {sumber: bulanan, fetch_id: 1, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Dzuhur, jam: '11:50:00', fetched_at: '2026-11-25 20:00:00+07'}
+          # Ashar: two daily fetches -> the newer one wins.
+          - {sumber: harian,  fetch_id: 7, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Ashar, jam: '15:15:00', fetched_at: '2026-12-12 20:00:00+07'}
+          - {sumber: harian,  fetch_id: 9, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Ashar, jam: '15:16:00', fetched_at: '2026-12-12 21:00:00+07'}
+      - input: ref('ref_waktu_salat')
+        rows:
+          - {waktu: Subuh, urutan: 2, is_fardhu: true}
+          - {waktu: Dzuhur, urutan: 5, is_fardhu: true}
+          - {waktu: Ashar, urutan: 6, is_fardhu: true}
+    expect:
+      rows:
+        - {waktu: Subuh,  jam: '04:10:00', sumber: harian,  jam_bulanan: '04:09:00', is_berbeda: true}
+        - {waktu: Dzuhur, jam: '11:50:00', sumber: bulanan, jam_bulanan: '11:50:00', is_berbeda: false}
+        - {waktu: Ashar,  jam: '15:16:00', sumber: harian,  jam_bulanan: null,       is_berbeda: false}

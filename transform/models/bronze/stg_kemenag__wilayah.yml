@@ -1,0 +1,43 @@
+version: 2
+
+models:
+  - name: stg_kemenag__wilayah
+    description: "Provinces, regencies and districts, one row per region per fetch. Not deduplicated."
+    columns:
+      - name: fetch_id
+        description: "raw.kemenag_wilayah.id of the response this row came from."
+        data_tests: [not_null]
+      - name: level
+        description: "provinsi, kabupaten or kecamatan."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["provinsi", "kabupaten", "kecamatan"]
+      - name: wilayah_id
+        description: "Kemenag region id: 2 digits for a province, 4 for a regency, 6 for a district."
+        data_tests: [not_null]
+      - name: nama
+        description: "Region name as Kemenag spells it."
+        data_tests: [not_null]
+      - name: kabupaten_id
+        description: "Parent regency id (districts only)."
+      - name: lat
+        description: "Latitude of the point Kemenag calculates times for."
+        data_tests: [not_null]
+      - name: lng
+        description: "Longitude of the point Kemenag calculates times for."
+        data_tests: [not_null]
+      - name: zona
+        description: "UTC offset in hours: 7 = WIB, 8 = WITA, 9 = WIT."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [7, 8, 9]
+                quote: false
+      - name: fetched_at
+        description: "When the response was fetched."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["fetch_id", "wilayah_id"]

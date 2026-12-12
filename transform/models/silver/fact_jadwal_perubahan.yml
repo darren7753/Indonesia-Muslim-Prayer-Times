@@ -1,0 +1,52 @@
+version: 2
+
+models:
+  - name: fact_jadwal_perubahan
+    description: "Every time Kemenag reported a different time than the previous observation for the same region, day and entry. Empty means Kemenag has been consistent."
+    columns:
+      - name: perubahan_key
+        description: "Surrogate key of the observation that introduced the change."
+        data_tests: [unique, not_null]
+      - name: wilayah_id
+        description: "Region id."
+      - name: tanggal
+        description: "Calendar date, local time."
+      - name: waktu
+        description: "Time entry name."
+      - name: jam_sebelumnya
+        description: "Previous value."
+      - name: jam_baru
+        description: "New value."
+      - name: selisih_menit
+        description: "jam_baru minus jam_sebelumnya, in minutes."
+        data_tests:
+          - not_null
+          - dbt_utils.expression_is_true:
+              arguments:
+                expression: "<> 0"
+      - name: sumber_sebelumnya
+        description: "Endpoint of the previous value."
+      - name: sumber_baru
+        description: "Endpoint of the new value."
+      - name: fetched_at_sebelumnya
+        description: "When the previous value was fetched."
+      - name: terdeteksi_at
+        description: "When the new value was fetched, i.e. when the change was detected."
+
+unit_tests:
+  - name: test_perubahan_detects_only_real_changes
+    model: fact_jadwal_perubahan
+    given:
+      - input: ref('int_jadwal_observasi')
+        rows:
+          # Subuh: monthly 04:09, daily 04:09 (same), daily re-fetch 04:11 -> one change.
+          - {sumber: bulanan, fetch_id: 1, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Subuh, jam: '04:09:00', fetched_at: '2026-11-25 20:00:00+07'}
+          - {sumber: harian,  fetch_id: 7, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Subuh, jam: '04:09:00', fetched_at: '2026-12-12 20:00:00+07'}
+          - {sumber: harian,  fetch_id: 9, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Subuh, jam: '04:11:00', fetched_at: '2026-12-12 21:00:00+07'}
+          # Isya: monthly 19:20 vs daily 19:19 -> one change of -1 minute.
+          - {sumber: bulanan, fetch_id: 1, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Isya, jam: '19:20:00', fetched_at: '2026-11-25 20:00:00+07'}
+          - {sumber: harian,  fetch_id: 7, wilayah_id: 317206, tanggal: '2026-12-13', waktu: Isya, jam: '19:19:00', fetched_at: '2026-12-12 20:00:00+07'}
+    expect:
+      rows:
+        - {waktu: Subuh, jam_sebelumnya: '04:09:00', jam_baru: '04:11:00', selisih_menit: 2,  sumber_sebelumnya: harian,  sumber_baru: harian}
+        - {waktu: Isya,  jam_sebelumnya: '19:20:00', jam_baru: '19:19:00', selisih_menit: -1, sumber_sebelumnya: bulanan, sumber_baru: harian}

@@ -1,0 +1,27 @@
+[project]
+name = "prayer-reminder"
+version = "0.1.0"
+description = "Indonesian prayer-time reminders on Telegram, using Kemenag SIHAT data"
+readme = "README.md"
+license = "MIT"
+authors = [
+    { name = "darren7753", email = "matthewdarren7753@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.29.0",
+    "psycopg[binary]>=3.3.10",
+    "python-dotenv>=1.2.4",
+]
+
+[project.scripts]
+prayer-reminder = "prayer_reminder.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dbt = [
+    "dbt-postgres>=1.11.0",
+]

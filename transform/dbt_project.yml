@@ -1,0 +1,46 @@
+name: prayer_reminder
+version: "0.1.0"
+config-version: 2
+profile: prayer_reminder
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  prayer_reminder:
+    # Push model/column descriptions into Postgres COMMENTs (visible in Supabase).
+    +persist_docs:
+      relation: true
+      columns: true
+    bronze:
+      +materialized: view
+      +schema: bronze
+      +tags: ["bronze"]
+    intermediate:
+      +schema: intermediate
+      +tags: ["intermediate"]
+    silver:
+      +materialized: table
+      +schema: silver
+      +tags: ["silver"]
+    gold:
+      +materialized: table
+      +schema: gold
+      +tags: ["gold"]
+      +contract:
+        enforced: true
+
+seeds:
+  prayer_reminder:
+    +schema: reference
+    +persist_docs:
+      relation: true
+      columns: true
+
+data_tests:
+  prayer_reminder:
+    +store_failures: true   # failing rows land in schema dbt_test__audit

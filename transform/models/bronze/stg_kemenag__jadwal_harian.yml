@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: stg_kemenag__jadwal_harian
+    description: "Daily schedule fetches, flattened to one row per region and time entry, per fetch."
+    columns:
+      - name: fetch_id
+        description: "raw.kemenag_jadwal_harian.id."
+        data_tests: [not_null]
+      - name: wilayah_id
+        description: "Region the schedule is for."
+        data_tests: [not_null]
+      - name: sumber_titik
+        description: "Whether Kemenag calculated for the district point (kecamatan) or the regency point (kabupaten)."
+      - name: tanggal
+        description: "Calendar date, local time."
+        data_tests: [not_null]
+      - name: waktu
+        description: "Imsak, Subuh, Terbit, Duha, Dzuhur, Ashar, Maghrib or Isya."
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('ref_waktu_salat')
+                field: waktu
+      - name: jam_teks
+        description: "Time exactly as the API sent it."
+      - name: jam
+        description: "Local time. Null if `jam_teks` was not a valid HH:MM."
+        data_tests:
+          - not_null:
+              config:
+                severity: warn
+      - name: is_fardhu
+        description: "API flag for the five obligatory prayers."
+      - name: fetched_at
+        description: "When the response was fetched."

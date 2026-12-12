@@ -1,0 +1,9 @@
+waktu,urutan,is_fardhu
+Imsak,1,false
+Subuh,2,true
+Terbit,3,false
+Duha,4,false
+Dzuhur,5,true
+Ashar,6,true
+Maghrib,7,true
+Isya,8,true

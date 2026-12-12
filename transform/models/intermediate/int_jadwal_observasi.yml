@@ -1,0 +1,31 @@
+version: 2
+
+models:
+  - name: int_jadwal_observasi
+    description: "All valid time observations from the monthly and daily endpoints, unioned. Input to fact_jadwal (latest value) and fact_jadwal_perubahan (history of changes)."
+    columns:
+      - name: sumber
+        description: "Which endpoint the value came from: bulanan (monthly) or harian (daily)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ["bulanan", "harian"]
+      - name: fetch_id
+        description: "Id of the raw response in the matching raw table."
+      - name: wilayah_id
+        description: "Region id."
+      - name: tanggal
+        description: "Calendar date, local time."
+      - name: waktu
+        description: "Time entry name (Imsak ... Isya)."
+      - name: jam
+        description: "Local time."
+        data_tests: [not_null]
+      - name: is_fardhu
+        description: "API flag for the five obligatory prayers."
+      - name: fetched_at
+        description: "When the value was fetched."
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: ["sumber", "fetch_id", "wilayah_id", "tanggal", "waktu"]

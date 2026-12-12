@@ -1,0 +1,26 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Secrets
+.env
+.env.*
+!.env.example
+.venv.nosync
+
+# dbt
+transform/target/
+transform/dbt_packages/
+transform/logs/
+logs/
+transform/.user.yml
+
+# Local working notes
+HANDOFF.md

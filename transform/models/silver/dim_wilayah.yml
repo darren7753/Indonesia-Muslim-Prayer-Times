@@ -1,0 +1,56 @@
+version: 2
+
+models:
+  - name: dim_wilayah
+    description: "Every province, regency/city and district (kecamatan) Kemenag publishes schedules for, with parent names and time zone. One row per region."
+    columns:
+      - name: wilayah_id
+        description: "Kemenag region id: 2 digits = province, 4 = regency/city, 6 = district."
+        data_tests: [unique, not_null]
+      - name: level
+        description: "provinsi, kabupaten or kecamatan."
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ["provinsi", "kabupaten", "kecamatan"]
+      - name: nama
+        description: "Region name."
+        data_tests: [not_null]
+      - name: kabupaten_id
+        description: "Regency/city the region belongs to (itself for a regency, null for a province)."
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('dim_wilayah')
+                field: wilayah_id
+          - not_null:
+              config:
+                where: "level <> 'provinsi'"
+      - name: kabupaten_nama
+        description: "Name of `kabupaten_id`."
+      - name: provinsi_id
+        description: "Province the region belongs to (itself for a province)."
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_wilayah')
+                field: wilayah_id
+      - name: provinsi_nama
+        description: "Name of `provinsi_id`."
+        data_tests: [not_null]
+      - name: label
+        description: "Display name with parents, e.g. 'Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta'."
+      - name: lat
+        description: "Latitude of the point Kemenag calculates times for."
+      - name: lng
+        description: "Longitude of the point Kemenag calculates times for."
+      - name: zona
+        description: "UTC offset in hours."
+      - name: zona_kode
+        description: "WIB, WITA or WIT."
+        data_tests: [not_null]
+      - name: timezone
+        description: "IANA time zone, e.g. Asia/Jakarta."
+        data_tests: [not_null]

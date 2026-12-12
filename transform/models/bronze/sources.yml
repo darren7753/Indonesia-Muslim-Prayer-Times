@@ -1,0 +1,50 @@
+version: 2
+
+sources:
+  - name: kemenag
+    description: "Responses from Kemenag SIHAT (sihat.kemenag.go.id), stored unchanged and append-only by the Python loader."
+    schema: raw
+    tables:
+      - name: kemenag_wilayah
+        description: "Region lists: one row per API response. `level` says which list it is."
+        columns:
+          - name: id
+            description: "Fetch id."
+            data_tests: [unique, not_null]
+          - name: level
+            data_tests:
+              - accepted_values:
+                  arguments:
+                    values: ["provinsi", "kabupaten", "kecamatan", "titik_kecamatan"]
+
+      - name: kemenag_jadwal_bulanan
+        description: "Monthly schedules (`/api/jadwal?bulan=`), the backup source. One row per region-month fetch."
+        config:
+          loaded_at_field: fetched_at
+          freshness:
+            warn_after: {count: 35, period: day}
+            error_after: {count: 45, period: day}
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+
+      - name: kemenag_jadwal_harian
+        description: "Daily schedules (`/api/jadwal?tanggal=`), fetched every evening for tomorrow. One row per region-day fetch."
+        config:
+          loaded_at_field: fetched_at
+          freshness:
+            warn_after: {count: 26, period: hour}
+            error_after: {count: 50, period: hour}
+        columns:
+          - name: id
+            data_tests: [unique, not_null]
+
+  - name: app
+    description: "Tables written by the Telegram bot."
+    schema: app
+    tables:
+      - name: subscriptions
+        description: "Which region each Telegram chat receives reminders for."
+        columns:
+          - name: chat_id
+            data_tests: [unique, not_null]
