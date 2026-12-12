@@ -75,6 +75,31 @@ uv run --env-file .env dbt source freshness
 
 Tests: unit tests for the daily-over-monthly rule and change detection; singular tests that every day has 8 times in ascending order; source freshness on both schedule tables. Failing rows are stored in `dbt_test__audit`.
 
+## Deployment
+Runs on a 1 vCPU / 1 GB Ubuntu 24.04 VPS in Jakarta. The data stays in Supabase, so the server holds no state and can be rebuilt from this repo.
+
+| Piece | How |
+|---|---|
+| Bot and sender | `deploy/prayer-bot.service`: a systemd unit run as an unprivileged `prayer` user, `Restart=always` |
+| Daily job, 18:00 WIB | `deploy/run-job.sh daily`: `fetch-daily`, `dbt build`, `dbt source freshness` |
+| Monthly job, 25th at 03:00 | `deploy/run-job.sh monthly`: `fetch-monthly`, `dbt build` |
+| Alerts | If a job fails, `run-job.sh` sends a Telegram message to `ALERT_CHAT_ID` with the error lines |
+| Concurrency | Cron and the bot take the same `flock` before running `dbt build` |
+
+To set up a new server:
+```bash
+useradd --system --create-home --home-dir /opt/prayer --shell /bin/bash prayer
+su - prayer -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+su - prayer -c 'git clone https://github.com/darren7753/Indonesia-Muslim-Prayer-Times-Reminder.git app && cd app && ~/.local/bin/uv sync --no-group dev'
+# copy .env to /opt/prayer/app/.env (chmod 600), then:
+su - prayer -c 'cd app && ~/.local/bin/uv run --no-sync --env-file .env dbt deps'
+cp /opt/prayer/app/deploy/prayer-bot.service /etc/systemd/system/ && systemctl enable --now prayer-bot
+crontab -u prayer /opt/prayer/app/deploy/crontab
+timedatectl set-timezone Asia/Jakarta
+```
+
+To update: `su - prayer -c 'cd app && git pull && ~/.local/bin/uv sync --no-group dev' && systemctl restart prayer-bot`
+
 ## Tests
 ```bash
 uv run pytest
