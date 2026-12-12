@@ -4,6 +4,7 @@
     uv run prayer-reminder load-regions
     uv run prayer-reminder fetch-monthly              # next month, subscribed regions
     uv run prayer-reminder fetch-daily                # tomorrow, subscribed regions
+    uv run prayer-reminder bot                        # run the Telegram bot (long polling)
 
 Add --dry-run (with --wilayah) to call the API without touching the database.
 Exit code is 1 if any request failed, so cron can alert on it.
@@ -164,6 +165,12 @@ def cmd_fetch_daily(args) -> int:
     return code
 
 
+def cmd_bot(_args) -> int:
+    from prayer_reminder import bot  # imported lazily: only this command needs telegram
+
+    return bot.run()
+
+
 # ---------------- helpers ----------------
 
 
@@ -211,12 +218,16 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=cmd_fetch_daily)
 
+    s = sub.add_parser("bot", help="run the Telegram bot (long polling)")
+    s.set_defaults(func=cmd_bot)
+
     args = p.parse_args(argv)
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(message)s",
     )
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for noisy in ("httpx", "apscheduler"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
     return args.func(args)
 
 

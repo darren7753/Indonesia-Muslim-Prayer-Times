@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: dm_wilayah
+    description: "Regions served to the Telegram bot's picker: every province, regency/city and district with parent ids, names, coordinates and time zone."
+    columns:
+      - name: wilayah_id
+        data_type: integer
+        description: "Kemenag region id: 2 digits = province, 4 = regency/city, 6 = district."
+        constraints:
+          - type: not_null
+          - type: unique
+        data_tests: [unique]
+      - name: level
+        data_type: text
+        description: "provinsi, kabupaten or kecamatan."
+        constraints:
+          - type: not_null
+      - name: nama
+        data_type: text
+        description: "Region name."
+        constraints:
+          - type: not_null
+      - name: kabupaten_id
+        data_type: integer
+        description: "Parent regency/city (itself for a regency, null for a province)."
+      - name: kabupaten_nama
+        data_type: text
+        description: "Regency/city name."
+      - name: provinsi_id
+        data_type: integer
+        description: "Province id."
+        constraints:
+          - type: not_null
+      - name: provinsi_nama
+        data_type: text
+        description: "Province name."
+      - name: label
+        data_type: text
+        description: "Name with its regency and province, for display."
+        constraints:
+          - type: not_null
+      - name: lat
+        data_type: numeric(8,5)
+        description: "Latitude of the point Kemenag uses for the region's schedule."
+      - name: lng
+        data_type: numeric(8,5)
+        description: "Longitude of the point Kemenag uses for the region's schedule."
+      - name: zona_kode
+        data_type: text
+        description: "WIB, WITA or WIT."
+        constraints:
+          - type: not_null
+      - name: timezone
+        data_type: text
+        description: "IANA time zone, e.g. Asia/Jakarta."
+        constraints:
+          - type: not_null

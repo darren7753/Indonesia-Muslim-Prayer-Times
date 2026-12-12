@@ -1,0 +1,402 @@
+"""Telegram bot: users pick a district (or share their location) and subscribe;
+a job inside the same process sends the reminders (see sender.py).
+
+    uv run --env-file .env prayer-reminder bot
+
+Flow when someone subscribes:
+  1. Save the subscription (app.subscriptions + app.subscription_events).
+  2. Fetch this month's schedule for that district if we don't have it yet
+     (and next month's from the 25th on), into the raw layer.
+  3. Reply with today's times.
+  4. Run `dbt build` in the background so gold.dm_jadwal_salat includes the
+     new district before the sender needs it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import os
+import sys
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dotenv import load_dotenv
+from psycopg_pool import ConnectionPool
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
+    Update,
+)
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    ApplicationBuilder,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from prayer_reminder import db
+from prayer_reminder.kemenag import KemenagClient, KemenagError
+from prayer_reminder.messages import HELP, format_schedule, short_name
+from prayer_reminder.sender import send_due
+
+log = logging.getLogger("prayer_reminder.bot")
+
+PAGE_SIZE = 30  # buttons per page; the largest regency has 51 districts
+COLUMNS = 2
+
+
+# ---------------- pure helpers (unit-tested) ----------------
+
+
+def build_picker(items: list[tuple[int, str]], level: str, parent: int, page: int) -> InlineKeyboardMarkup:
+    """Paginated inline keyboard.
+
+    Callback data (max 64 bytes):
+      L:<level>:<parent>:<page>   list regions of `level` under `parent`
+      S:<wilayah_id>              district chosen
+    level is p (provinces), k (regencies of a province), c (districts of a regency).
+    """
+    n_pages = max(1, -(-len(items) // PAGE_SIZE))
+    page = min(max(page, 0), n_pages - 1)
+    chunk = items[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
+
+    def target(wid: int) -> str:
+        return {"p": f"L:k:{wid}:0", "k": f"L:c:{wid}:0", "c": f"S:{wid}"}[level]
+
+    buttons = [InlineKeyboardButton(short_name(nama), callback_data=target(wid)) for wid, nama in chunk]
+    rows = [buttons[i:i + COLUMNS] for i in range(0, len(buttons), COLUMNS)]
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("‹ Previous", callback_data=f"L:{level}:{parent}:{page - 1}"))
+    if page < n_pages - 1:
+        nav.append(InlineKeyboardButton("Next ›", callback_data=f"L:{level}:{parent}:{page + 1}"))
+    if nav:
+        rows.append(nav)
+    if level == "k":
+        rows.append([InlineKeyboardButton("« Change province", callback_data="L:p:0:0")])
+    elif level == "c":
+        rows.append([InlineKeyboardButton("« Change regency/city", callback_data=f"L:k:{parent // 100}:0")])
+    return InlineKeyboardMarkup(rows)
+
+
+def months_to_backfill(today: date) -> list[str]:
+    """This month, plus next month once the monthly cron (25th) has run for it."""
+    months = [f"{today:%Y-%m}"]
+    if today.day >= 25:
+        y, m = (today.year + 1, 1) if today.month == 12 else (today.year, today.month + 1)
+        months.append(f"{y:04d}-{m:02d}")
+    return months
+
+
+# ---------------- background work ----------------
+
+
+class DbtRefresher:
+    """Runs `dbt build` for the bot's models after new data lands.
+
+    Requests while a build is running are merged into one follow-up build,
+    so a burst of sign-ups triggers at most two builds.
+    """
+
+    SELECT = ("+dm_jadwal_salat", "+dm_wilayah")
+
+    def __init__(self) -> None:
+        self._pending = False
+        self._task: asyncio.Task | None = None
+
+    def request(self) -> None:
+        self._pending = True
+        if self._task is None or self._task.done():
+            self._task = asyncio.create_task(self._loop())
+
+    async def _loop(self) -> None:
+        while self._pending:
+            self._pending = False
+            await self._build()
+
+    async def _build(self) -> None:
+        dbt = Path(sys.executable).with_name("dbt")
+        if not dbt.exists():
+            log.warning("dbt not found next to %s; skipping refresh", sys.executable)
+            return
+        started = datetime.now()
+        proc = await asyncio.create_subprocess_exec(
+            str(dbt), "build", "--select", *self.SELECT,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=os.environ.copy(),
+        )
+        out, _ = await proc.communicate()
+        secs = (datetime.now() - started).total_seconds()
+        if proc.returncode == 0:
+            log.info("dbt build ok in %.0fs", secs)
+        else:
+            log.error("dbt build failed (exit %s) in %.0fs:\n%s", proc.returncode, secs,
+                      out.decode(errors="replace")[-3000:])
+
+
+def backfill_months(pool: ConnectionPool, wilayah_id: int, today: date) -> int:
+    """Fetch missing months for a new subscriber. Returns how many were stored."""
+    with pool.connection() as conn:
+        missing = [m for m in months_to_backfill(today) if not db.has_monthly(conn, wilayah_id, m)]
+        if not missing:
+            return 0
+        run_id = db.start_run(conn, "subscribe-backfill", {"wilayah": wilayah_id, "bulan": missing})
+        ok, errors = 0, []
+        with KemenagClient() as api:
+            for bulan in missing:
+                try:
+                    r = api.monthly(wilayah_id, bulan)
+                    db.insert_monthly(conn, wilayah_id, bulan, r.url, r.payload)
+                    ok += 1
+                except KemenagError as exc:
+                    errors.append(f"{wilayah_id}/{bulan}: {exc}")
+        db.finish_run(conn, run_id, ok, errors)
+        if errors:
+            log.error("backfill errors: %s", errors)
+        return ok
+
+
+def times_for_day(pool: ConnectionPool, wilayah_id: int, d: date) -> list[tuple[str, str]]:
+    with pool.connection() as conn:
+        return db.times_for_day(conn, wilayah_id, d)
+
+
+# ---------------- handlers ----------------
+
+
+def _pool(ctx: ContextTypes.DEFAULT_TYPE) -> ConnectionPool:
+    return ctx.bot_data["pool"]
+
+
+def _local_today(timezone: str) -> date:
+    return datetime.now(ZoneInfo(timezone)).date()
+
+
+async def _run(fn, *args):
+    return await asyncio.to_thread(fn, *args)
+
+
+async def _province_picker(pool: ConnectionPool) -> InlineKeyboardMarkup:
+    def q():
+        with pool.connection() as conn:
+            return db.list_regions(conn, "provinsi")
+    return build_picker(await _run(q), "p", 0, 0)
+
+
+async def _active_region(pool: ConnectionPool, chat_id: int) -> dict | None:
+    def q():
+        with pool.connection() as conn:
+            sub = db.get_subscription(conn, chat_id)
+            return db.get_region(conn, sub[0]) if sub and sub[1] else None
+    return await _run(q)
+
+
+LOCATION_KEYBOARD = ReplyKeyboardMarkup(
+    [[KeyboardButton("📍 Share my location", request_location=True)]],
+    resize_keyboard=True, one_time_keyboard=True,
+)
+CHOOSE = "Share your location (phone only), or choose your district below."
+
+
+async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    region = await _active_region(_pool(ctx), update.effective_chat.id)
+    if region:
+        await update.message.reply_html(
+            f"Assalamu'alaikum! Reminders are on for <b>{html.escape(region['label'])}</b>.\n\n{HELP}"
+        )
+        return
+    await update.message.reply_text(f"Assalamu'alaikum! 🕌\n{HELP}\n\n{CHOOSE}", reply_markup=LOCATION_KEYBOARD)
+    await update.message.reply_text("Choose a province:", reply_markup=await _province_picker(_pool(ctx)))
+
+
+async def cmd_location(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(CHOOSE, reply_markup=LOCATION_KEYBOARD)
+    await update.message.reply_text("Choose a province:", reply_markup=await _province_picker(_pool(ctx)))
+
+
+async def cmd_help(update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(HELP)
+
+
+async def cmd_stop(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    pool = _pool(ctx)
+
+    def q():
+        with pool.connection() as conn:
+            return db.unsubscribe(conn, update.effective_chat.id)
+    if await _run(q):
+        await update.message.reply_text("Reminders stopped. Send /location to turn them back on.")
+    else:
+        await update.message.reply_text("You have no active reminders. Send /location to choose a district.")
+
+
+async def _send_schedule(update: Update, ctx: ContextTypes.DEFAULT_TYPE, days_ahead: int) -> None:
+    pool = _pool(ctx)
+    region = await _active_region(pool, update.effective_chat.id)
+    if region is None:
+        await update.message.reply_text("Choose your district first with /location.")
+        return
+    d = _local_today(region["timezone"]) + timedelta(days=days_ahead)
+    times = await _run(times_for_day, pool, region["wilayah_id"], d)
+    if not times:
+        await update.message.reply_text("That schedule isn't available yet. Please try again later.")
+        return
+    await update.message.reply_html(format_schedule(region["label"], d, region["zona_kode"], times))
+
+
+async def cmd_today(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _send_schedule(update, ctx, 0)
+
+
+async def cmd_tomorrow(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    await _send_schedule(update, ctx, 1)
+
+
+async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    await query.answer()
+    parts = (query.data or "").split(":")
+    pool = _pool(ctx)
+
+    if parts[0] == "L" and len(parts) == 4:
+        level, parent, page = parts[1], int(parts[2]), int(parts[3])
+        db_level = {"p": "provinsi", "k": "kabupaten", "c": "kecamatan"}[level]
+
+        def q():
+            with pool.connection() as conn:
+                items = db.list_regions(conn, db_level, parent or None)
+                region = db.get_region(conn, parent) if parent else None
+            return items, region
+        items, parent_region = await _run(q)
+        title = {"p": "Choose a province", "k": "Choose a regency/city", "c": "Choose a district"}[level]
+        if parent_region:
+            title += f" in {short_name(parent_region['nama'])}"
+        await query.edit_message_text(f"{title}:", reply_markup=build_picker(items, level, parent, page))
+
+    elif parts[0] == "S" and len(parts) == 2:
+        await query.edit_message_text("⏳ Getting your schedule…")
+        text = await _subscribe(ctx, update.effective_chat.id, int(parts[1]), "picker")
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML)
+
+
+async def on_location(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    loc = update.message.location
+    pool = _pool(ctx)
+
+    def q():
+        with pool.connection() as conn:
+            return db.nearest_district(conn, loc.latitude, loc.longitude)
+    nearest = await _run(q)
+    if nearest is None:
+        await update.message.reply_text("Sorry, I couldn't find a district near you.", reply_markup=ReplyKeyboardRemove())
+        return
+    wilayah_id, km = nearest
+    # A message sent with ReplyKeyboardRemove can't be edited later, so the
+    # placeholder is deleted and the result sent as a new message.
+    placeholder = await update.message.reply_text("⏳ Getting your schedule…", reply_markup=ReplyKeyboardRemove())
+    text = await _subscribe(ctx, update.effective_chat.id, wilayah_id, "location")
+    note = f"\n\nThis district's schedule point is about {km:.0f} km from you. Not right? Send /location."
+    await update.message.reply_html(text + html.escape(note))
+    await placeholder.delete()
+
+
+async def _subscribe(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, wilayah_id: int, via: str) -> str:
+    pool = _pool(ctx)
+
+    def save():
+        with pool.connection() as conn:
+            region = db.get_region(conn, wilayah_id)
+            if region is None or region["level"] != "kecamatan":
+                return None, None
+            return region, db.subscribe(conn, chat_id, wilayah_id, via)
+    region, event = await _run(save)
+    if region is None:
+        return "Sorry, I don't recognise that district. Please try /location again."
+    log.info("chat %s: %s -> %s (%s)", chat_id, event, wilayah_id, via)
+
+    today = _local_today(region["timezone"])
+    stored = await _run(backfill_months, pool, wilayah_id, today)
+    if stored:
+        ctx.bot_data["dbt"].request()
+
+    times = await _run(times_for_day, pool, wilayah_id, today)
+    header = "✅ Location saved. You'll get a reminder for every prayer time.\n\n"
+    if not times:
+        return header + f"<b>{html.escape(region['label'])}</b>\nToday's schedule isn't available yet."
+    return header + format_schedule(region["label"], today, region["zona_kode"], times)
+
+
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    log.error("error handling update", exc_info=ctx.error)
+    if isinstance(update, Update) and update.effective_chat:
+        try:
+            await ctx.bot.send_message(update.effective_chat.id, "Sorry, something went wrong. Please try again.")
+        except Exception:
+            log.warning("could not send the error message", exc_info=True)
+
+
+# ---------------- app ----------------
+
+
+async def _post_init(app: Application) -> None:
+    app.bot_data["pool"].open(wait=True, timeout=30)
+    await app.bot.set_my_commands([
+        BotCommand("location", "Choose or change your district"),
+        BotCommand("today", "Today's schedule"),
+        BotCommand("tomorrow", "Tomorrow's schedule"),
+        BotCommand("stop", "Stop reminders"),
+        BotCommand("help", "Help"),
+    ])
+    await app.bot.set_my_short_description("Prayer-time reminders for any district in Indonesia (Kemenag schedule).")
+    # Run the sender at the start of every minute (reminders are on whole minutes).
+    now = datetime.now()
+    first = 60 - now.second - now.microsecond / 1e6 + 1
+    app.job_queue.run_repeating(send_due, interval=60, first=first, name="send_due")
+    log.info("bot @%s ready; sender starts in %.0fs", app.bot.username, first)
+
+
+async def _post_shutdown(app: Application) -> None:
+    app.bot_data["pool"].close()
+
+
+def build_app(token: str) -> Application:
+    app = (
+        ApplicationBuilder()
+        .token(token)
+        .post_init(_post_init)
+        .post_shutdown(_post_shutdown)
+        .build()
+    )
+    app.bot_data["pool"] = ConnectionPool(db.database_url(), min_size=1, max_size=4, open=False,
+                                          check=ConnectionPool.check_connection)
+    app.bot_data["dbt"] = DbtRefresher()
+    app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("location", cmd_location))
+    app.add_handler(CommandHandler("today", cmd_today))
+    app.add_handler(CommandHandler("tomorrow", cmd_tomorrow))
+    app.add_handler(CommandHandler("stop", cmd_stop))
+    app.add_handler(CommandHandler("help", cmd_help))
+    app.add_handler(CallbackQueryHandler(on_callback))
+    app.add_handler(MessageHandler(filters.LOCATION, on_location))
+    app.add_error_handler(on_error)
+    return app
+
+
+def run() -> int:
+    load_dotenv()
+    token = os.environ.get("TELEGRAM_BOT_TOKEN")
+    if not token:
+        raise SystemExit("TELEGRAM_BOT_TOKEN is not set. Get one from @BotFather and add it to .env.")
+    build_app(token).run_polling(allowed_updates=Update.ALL_TYPES)
+    return 0
