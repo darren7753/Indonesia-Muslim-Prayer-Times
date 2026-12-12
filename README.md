@@ -1,92 +1,288 @@
 # Indonesia Muslim Prayer Times Reminder
 
-Telegram reminders for the five daily prayers, for any of Indonesia's 7,284 districts (kecamatan), using official Kemenag data.
+A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,284 districts (kecamatan), using the official schedule from Kemenag (the Ministry of Religious Affairs).
 
-> Work in progress.
+**Bot:** [@darrens_prayer_times_bot](https://t.me/darrens_prayer_times_bot)
+
+## What it does
+
+- **Pick your district:** with buttons (province → regency/city → district), or share your location and the bot finds the nearest district.
+- **Reminders:** for each of the 8 daily times (Imsak, Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya), one message 30 minutes before, and one when it starts.
+- **Tomorrow's schedule** every night at 21:00, in your district's own time zone (WIB, WITA or WIT).
+- **Commands:** `/location`, `/today`, `/tomorrow`, `/stop`, `/help`.
+- **Always up to date:** the schedule is fetched monthly as a backup and again the day before. If Kemenag changes a time, the newer one wins and the change is logged.
+
+## The big picture
+
+The bot and the scheduled jobs run on a small VPS in Jakarta. All data lives in Supabase Postgres and is modelled with dbt, so the server keeps no state and can be rebuilt from this repo.
+
+```mermaid
+flowchart LR
+    U["Users<br/>Telegram app"] -- "messages" --> TG["Telegram servers"]
+    KEM["Kemenag SIHAT<br/>schedules and regions"]
+
+    subgraph vps["VPS, Jakarta (Ubuntu, 1 GB)"]
+        BOT["Bot + reminder sender<br/>systemd service"]
+        CRON["Cron jobs<br/>daily and monthly fetch"]
+    end
+
+    subgraph supa["Supabase Postgres"]
+        RAW[("raw<br/>API responses as received")]
+        GOLD[("bronze → silver → gold<br/>dbt models")]
+        APP[("app<br/>subscriptions, deliveries")]
+    end
+
+    TG -- "long polling" --> BOT
+    KEM -- "JSON" --> CRON
+    CRON -- "store as received" --> RAW
+    RAW -- "dbt build" --> GOLD
+    BOT -- "reads the schedule" --> GOLD
+    BOT -- "writes" --> APP
+
+    classDef app fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef data fill:#e6f0ff,stroke:#0060af,color:#222
+    classDef ext fill:#f1f1f1,stroke:#777,color:#222
+    class U,BOT,CRON app
+    class RAW,GOLD,APP data
+    class KEM,TG ext
+```
+
+The bot also fetches a district's month from Kemenag the moment someone subscribes to it. Every job run is logged in the `ops` schema, a health check alerts me if the sender stops, and code reaches the server with `git pull` from this repo.
 
 ## Data source
-[SIHAT Kemenag](https://sihat.kemenag.go.id/jadwal-salat) (Sistem Informasi Hisab Rukyat, Ditjen Bimas Islam). Its website uses internal JSON endpoints; these are undocumented, so the client is throttled to ~100 requests/minute and stores every response unchanged.
 
-## Pipeline
-```
-Kemenag SIHAT ──► raw.* (append-only JSON) ──► dbt staging ──► marts ──► Telegram bot
-                  ops.ingestion_runs (one row per job run)
-```
-- **Monthly job** fetches next month for every subscribed region, as a backup.
-- **Daily job** (18:00 WIB, so it lands before 21:00 in WIT) fetches tomorrow. If it differs from the monthly data, the daily value wins and the change is logged.
+[SIHAT Kemenag](https://sihat.kemenag.go.id/jadwal-salat) (Sistem Informasi Hisab Rukyat, Ditjen Bimas Islam). Its website uses internal JSON endpoints that are not documented, so the client is careful with them:
 
-## Setup
-```bash
-uv sync
-cp .env.example .env          # add your Supabase connection string and bot token
-uv run --env-file .env prayer-reminder init-db
-uv run --env-file .env prayer-reminder load-regions
-uv run --env-file .env dbt deps && uv run --env-file .env dbt build
-uv run --env-file .env prayer-reminder bot
-```
+- **Throttled** to about 100 requests per minute, and it slows down further when the rate-limit headers say it is close to the limit.
+- **Retries** server errors and timeouts, and turns an unknown region or an `ok: false` reply into a clear error.
+- **Keeps every response unchanged** in the `raw` schema, append-only, with the time it was fetched.
 
-## Commands
-| Command | What it does |
+| Endpoint | Used for |
 |---|---|
-| `init-db` | Create schemas and tables (safe to re-run) |
-| `load-regions` | Provinces, regencies, district coordinates, and districts for every regency (~520 requests, ~6 min) |
-| `fetch-monthly [--bulan YYYY-MM] [--wilayah ID ...]` | One month per region; defaults to next month and subscribed regions |
-| `fetch-daily [--tanggal YYYY-MM-DD] [--wilayah ID ...]` | One day per region; defaults to tomorrow (WIB) and subscribed regions |
-| `bot` | Run the Telegram bot (long polling) |
+| `/api/wilayah?semua=1`, `?kabupaten=<id>`, `?titik=1` | 514 regencies, their districts, and each district's coordinates |
+| Page HTML | the 38 provinces |
+| `/api/jadwal?wilayah=<id>&bulan=YYYY-MM` | a whole month, as a backup |
+| `/api/jadwal?wilayah=<id>&tanggal=YYYY-MM-DD` | one day, fetched the day before |
 
-Add `--dry-run --wilayah <id>` to call the API without a database. Commands exit with code 1 if any request failed.
+Region IDs: 2 digits for a province, 4 for a regency/city (`3172` Jakarta Utara), 6 for a district (`317206` Kelapa Gading).
+
+## Data pipeline
+
+```mermaid
+flowchart LR
+    subgraph raw["raw: append-only JSON"]
+        R1[("kemenag_wilayah")]
+        R2[("kemenag_jadwal_bulanan<br/>monthly")]
+        R3[("kemenag_jadwal_harian<br/>daily")]
+    end
+
+    subgraph bronze["bronze: views"]
+        B1["stg_kemenag__wilayah"]
+        B2["stg_kemenag__jadwal_bulanan"]
+        B3["stg_kemenag__jadwal_harian"]
+    end
+
+    subgraph inter["intermediate"]
+        I1["eph_wilayah_terbaru<br/>latest version of each region"]
+        I2["int_jadwal_observasi<br/>every time seen, from both endpoints"]
+    end
+
+    subgraph silver["silver"]
+        S1["dim_wilayah<br/>7,836 regions with parents and time zone"]
+        S2["fact_jadwal<br/>daily value, else monthly"]
+        S3["fact_jadwal_perubahan<br/>every time a value changed"]
+    end
+
+    subgraph gold["gold: contracts enforced"]
+        G1["dm_wilayah<br/>region picker"]
+        G2["dm_jadwal_salat<br/>schedule with an exact timestamp"]
+    end
+
+    SEED[("seeds<br/>time zones, order of the 8 times")]
+    BOTR["Telegram bot"]
+
+    R1 --> B1 --> I1 --> S1
+    R2 --> B2 --> I2
+    R3 --> B3 --> I2
+    I2 --> S2
+    I2 --> S3
+    SEED --> S1
+    SEED --> S2
+    S1 --> G1
+    S1 --> G2
+    S2 --> G2
+    G1 --> BOTR
+    G2 --> BOTR
+
+    classDef data fill:#e6f0ff,stroke:#0060af,color:#222
+    classDef model fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef serve fill:#e3f6e8,stroke:#2e9d4f,color:#222
+    class R1,R2,R3,SEED data
+    class B1,B2,B3,I1,I2,S1,S2,S3 model
+    class G1,G2,BOTR serve
+```
+
+### Daily beats monthly
+
+Kemenag publishes a month at a time, but a single day can still be corrected later. So every subscribed district gets both, and `fact_jadwal` decides which value to use:
+
+```mermaid
+flowchart TD
+    M["Monthly fetch on the 25th<br/>next month, as a backup"] --> OBS["int_jadwal_observasi<br/>every value ever fetched"]
+    D["Daily fetch at 18:00<br/>tomorrow"] --> OBS
+    OBS --> Q{"Daily value for this<br/>district, day and time?"}
+    Q -- "yes" --> USE_D["Use the latest daily value"]
+    Q -- "no" --> USE_M["Use the latest monthly value"]
+    USE_D --> F["fact_jadwal<br/>keeps both values and an is_berbeda flag"]
+    USE_M --> F
+    OBS --> CH["fact_jadwal_perubahan<br/>logs any value that differs from the one before"]
+    F --> GOLD["dm_jadwal_salat<br/>jadwal_at = date + time, in the district's time zone"]
+
+    classDef inflow fill:#e3f6e8,stroke:#2e9d4f,color:#222
+    classDef box fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef out fill:#ece8ff,stroke:#2f2590,color:#222
+    class M,D inflow
+    class OBS,Q,USE_D,USE_M,F,CH box
+    class GOLD out
+```
+
+Because `jadwal_at` is an exact timestamp, "what is due now?" is one indexed range query, whichever of the three time zones a district is in.
+
+### Tests
+
+- **dbt unit tests** with made-up data: the daily value wins, monthly fills the gaps, the newest fetch wins, and only real changes are logged.
+- **dbt data tests:** unique and valid region IDs, every district under a valid parent, every day has all 8 times in ascending order, and the gold contracts match. Failing rows are stored in `dbt_test__audit`.
+- **Source freshness:** a warning if the schedule tables stop being updated.
+- **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit and the message wording.
 
 ## Telegram bot
-Users choose a district with buttons (province → regency/city → district, paginated) or share their location, which picks the nearest district point. Commands: `/location`, `/today`, `/tomorrow`, `/stop`, `/help`.
 
-**What users receive**
-- For each of the 8 daily times (Imsak, Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya): one message 30 minutes before, and one when it starts.
-- Tomorrow's full schedule every night at 21:00, in the district's own time zone (WIB/WITA/WIT).
+### Subscribing
 
-**When someone subscribes**, the bot:
-1. Saves the subscription to `app.subscriptions`, and logs the event to `app.subscription_events` (`subscribe`, `change_region`, `resubscribe`, `unsubscribe`, `blocked`).
-2. Fetches the current month for that district if it isn't stored yet, plus next month from the 25th on. The fetch is logged as `subscribe-backfill` in `ops.ingestion_runs`.
-3. Replies with today's times, read from the gold layer, or from the raw data if dbt hasn't processed the district yet.
-4. Runs `dbt build` in the background. Requests that arrive during a build are merged into a single follow-up build.
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant TG as Telegram
+    participant B as Bot on the VPS
+    participant DB as Supabase
+    participant K as Kemenag
 
-**Sender** (`sender.py`): a job inside the bot process that runs every minute.
-- **Which reminders:** a single query on `gold.dm_jadwal_salat` finds the reminders whose send time fell in the last 5 minutes.
-- **No duplicates:** each message is first claimed with an insert into `app.deliveries`, which has a unique key on chat, kind and ref, so a restart never sends anything twice.
-- **Failures:** a failed send is retried on the next run. If a user has blocked the bot, their subscription is turned off.
-- **Delivery lag** is `sent_at - scheduled_for`.
-
-The bot reads only `gold.dm_wilayah` and `gold.dm_jadwal_salat`.
-
-## Transformations (dbt)
-The dbt project is in `transform/`. From the repo root:
-```bash
-uv run --env-file .env dbt deps     # first time only
-uv run --env-file .env dbt build    # seeds, models, unit tests, data tests
-uv run --env-file .env dbt source freshness
+    U->>TG: /location, then tap Province, Regency, District
+    TG->>B: one callback per tap
+    B->>DB: Read the choices from gold.dm_wilayah
+    B-->>U: Next list of buttons
+    U->>TG: Tap Kelapa Gading
+    TG->>B: Selected district
+    B->>DB: Save to app.subscriptions and log the event
+    B->>DB: This month already stored?
+    alt not stored yet
+        B->>K: Fetch this month
+        B->>DB: Save to raw, log the run in ops
+        B->>B: Start dbt build in the background
+    end
+    B->>DB: Today's times, from gold, or raw if dbt has not run yet
+    B-->>U: Location saved, plus today's schedule
 ```
 
-| Layer | Schema | Models |
-|---|---|---|
-| Bronze (views) | `bronze` | `stg_kemenag__wilayah`, `stg_kemenag__jadwal_bulanan`, `stg_kemenag__jadwal_harian`: JSON flattened, one row per item per fetch |
-| Intermediate | `intermediate` | `eph_wilayah_terbaru` (ephemeral), `int_jadwal_observasi`: every valid time from both endpoints |
-| Silver | `silver` | `dim_wilayah`, `fact_jadwal` (daily value, else monthly), `fact_jadwal_perubahan` (every time a value changed) |
-| Gold | `gold` | `dm_jadwal_salat` (schedule with an absolute `jadwal_at` timestamp), `dm_wilayah` (region picker and coordinates). Contracts enforced. |
-| Seeds | `reference` | `ref_zona_waktu` (WIB/WITA/WIT), `ref_waktu_salat` (order of the 8 daily times) |
+Sharing a location works the same way. The bot finds the nearest district point with a distance query on `gold.dm_wilayah`, and tells you how far away it is.
 
-Tests: unit tests for the daily-over-monthly rule and change detection; singular tests that every day has 8 times in ascending order; source freshness on both schedule tables. Failing rows are stored in `dbt_test__audit`.
+Every change is logged to `app.subscription_events` (`subscribe`, `change_region`, `resubscribe`, `unsubscribe`, `blocked`), so sign-ups and churn can be analysed later. `app.subscriptions` only holds the current state.
+
+### Sending reminders
+
+A job inside the bot runs at the start of every minute:
+
+```mermaid
+flowchart TD
+    T(["Every minute"]) --> DUE["Find what is due<br/>reminders whose send time fell in the last 5 min<br/>nightly schedules after 21:00 local time"]
+    DUE --> SENT{"Already sent?<br/>app.deliveries"}
+    SENT -- "yes" --> SKIP["Skip"]
+    SENT -- "no" --> CLAIM["Claim it first<br/>insert into app.deliveries"]
+    CLAIM --> SEND["Send the Telegram message"]
+    SEND --> OK{"Result"}
+    OK -- "sent" --> DONE["Mark sent<br/>sent_at - scheduled_for = delivery lag"]
+    OK -- "user blocked the bot" --> BLK["Mark failed<br/>turn the subscription off, log blocked"]
+    OK -- "other error" --> RETRY["Mark failed<br/>claimed again next minute"]
+    DONE --> HB["When the run ends<br/>touch the heartbeat file"]
+
+    classDef step fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef done fill:#e3f6e8,stroke:#2e9d4f,color:#222
+    classDef bad fill:#fdeaea,stroke:#c0392b,color:#222
+    class DUE,SENT,CLAIM,SEND,OK step
+    class DONE,HB,SKIP done
+    class BLK,RETRY bad
+```
+
+- **Never twice:** `app.deliveries` has a unique key on chat, kind and ref, and a message is claimed before it is sent. A restart, or two copies of the bot, cannot send the same reminder twice.
+- **Never late:** if the bot was down, reminders more than 5 minutes old are skipped instead of arriving at the wrong time.
+- **Message examples:** "⏰ **Maghrib** in 30 minutes, at 18:04 WIB." and "🕌 It's time for **Maghrib** prayer – 18:04 WIB."
+
+### A day for one subscriber
+
+```mermaid
+sequenceDiagram
+    participant C as Cron
+    participant K as Kemenag
+    participant DB as Supabase
+    participant B as Bot
+    actor U as User in Kelapa Gading
+
+    Note over B,U: 03:29 to 19:19 WIB, two messages per time
+    B-->>U: Imsak in 30 minutes, then Imsak
+    B-->>U: Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya
+    C->>K: 18:00 fetch tomorrow for every subscribed district
+    C->>DB: Save to raw, then dbt build and source freshness
+    Note over C,DB: A failed step sends an alert to the admin
+    B-->>U: 21:00 Tomorrow's schedule
+```
 
 ## Deployment
-Runs on a 1 vCPU / 1 GB Ubuntu 24.04 VPS in Jakarta. The data stays in Supabase, so the server holds no state and can be rebuilt from this repo.
 
-| Piece | How |
+A 1 vCPU, 1 GB Ubuntu 24.04 VPS in Jakarta. SSH accepts keys only, the firewall allows only SSH (the bot uses long polling, so nothing listens for the internet), and the app runs as an unprivileged `prayer` user.
+
+```mermaid
+flowchart LR
+    subgraph vps["VPS"]
+        subgraph sysd["systemd"]
+            SVC["prayer-bot.service<br/>bot + sender<br/>Restart=always"]
+        end
+        subgraph cron["cron, user prayer, time zone Asia/Jakarta"]
+            J1["18:00 daily<br/>fetch-daily, dbt build, freshness"]
+            J2["03:00 on the 25th<br/>fetch-monthly, dbt build"]
+            J3["every 5 min<br/>healthcheck.sh"]
+        end
+        LOCK{{"flock<br/>one dbt build at a time"}}
+        HBF[("logs/sender.heartbeat")]
+    end
+
+    ADMIN["Admin's Telegram"]
+
+    SVC -- "touches every minute" --> HBF
+    J3 -- "checks age" --> HBF
+    SVC --> LOCK
+    J1 --> LOCK
+    J2 --> LOCK
+    J1 -- "on failure" --> ADMIN
+    J2 -- "on failure" --> ADMIN
+    J3 -- "down, then back up" --> ADMIN
+
+    classDef app fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef data fill:#e6f0ff,stroke:#0060af,color:#222
+    classDef ext fill:#f1f1f1,stroke:#777,color:#222
+    class SVC,J1,J2,J3,LOCK app
+    class HBF data
+    class ADMIN ext
+```
+
+| File | What it does |
 |---|---|
-| Bot and sender | `deploy/prayer-bot.service`: a systemd unit run as an unprivileged `prayer` user, `Restart=always` |
-| Daily job, 18:00 WIB | `deploy/run-job.sh daily`: `fetch-daily`, `dbt build`, `dbt source freshness` |
-| Monthly job, 25th at 03:00 | `deploy/run-job.sh monthly`: `fetch-monthly`, `dbt build` |
-| Alerts | If a job fails, `run-job.sh` sends a Telegram message to `ALERT_CHAT_ID` with the error lines |
-| Concurrency | Cron and the bot take the same `flock` before running `dbt build` |
+| `deploy/prayer-bot.service` | Runs the bot and sender, and restarts it if it stops |
+| `deploy/run-job.sh` | Runs the daily or monthly job, logs to `logs/`, and sends a Telegram alert with the error lines if a step fails |
+| `deploy/healthcheck.sh` | Alerts once when the sender has not run for 5 minutes (crashed, hung, or the database is unreachable), and once when it recovers |
+| `deploy/crontab` | The three scheduled entries above |
 
 To set up a new server:
+
 ```bash
 useradd --system --create-home --home-dir /opt/prayer --shell /bin/bash prayer
 su - prayer -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
@@ -100,14 +296,56 @@ timedatectl set-timezone Asia/Jakarta
 
 To update: `su - prayer -c 'cd app && git pull && ~/.local/bin/uv sync --no-group dev' && systemctl restart prayer-bot`
 
-## Tests
+## Run it yourself
+
 ```bash
+uv sync
+cp .env.example .env          # Supabase connection, Telegram bot token, alert chat id
+uv run --env-file .env prayer-reminder init-db
+uv run --env-file .env prayer-reminder load-regions
+uv run --env-file .env dbt deps && uv run --env-file .env dbt build
+uv run --env-file .env prayer-reminder bot
 uv run pytest
 ```
 
-## Region IDs
-- Regency/city: 4 digits, e.g. `3174` Jakarta Selatan
-- District: 6 digits, e.g. `317401` Tebet
+| Command | What it does |
+|---|---|
+| `init-db` | Create the `raw`, `app` and `ops` schemas and tables (safe to re-run) |
+| `load-regions` | Provinces, regencies, district coordinates, and the districts of every regency (about 520 requests, 5 minutes) |
+| `fetch-monthly [--bulan YYYY-MM] [--wilayah ID ...]` | One month per district; defaults to next month and subscribed districts |
+| `fetch-daily [--tanggal YYYY-MM-DD] [--wilayah ID ...]` | One day per district; defaults to tomorrow (WIB) and subscribed districts |
+| `bot` | Run the Telegram bot and the reminder sender |
+
+Add `--dry-run --wilayah <id>` to call the API without a database. Every command records its run in `ops.ingestion_runs` and exits with code 1 if any request failed.
+
+## How it is built
+
+| Part | Tools |
+|---|---|
+| Language and environment | Python 3.12, uv |
+| Data source | Kemenag SIHAT, httpx |
+| Database | Supabase Postgres, psycopg 3, psycopg_pool |
+| Transformations | dbt-core, dbt-postgres, dbt_utils |
+| Bot | python-telegram-bot (JobQueue for the sender) |
+| Hosting | Ubuntu VPS, systemd, cron |
+| Tests | dbt unit and data tests, pytest, ruff |
+
+## Project layout
+
+```
+src/prayer_reminder/
+  kemenag.py      API client (throttling, retries, validation)
+  cli.py          init-db, load-regions, fetch-monthly, fetch-daily, bot
+  db.py           all SQL used by the app
+  bot.py          Telegram handlers and the region picker
+  sender.py       the every-minute reminder job
+  messages.py     every message the bot sends
+  sql/            schema migrations for raw, app and ops
+transform/        dbt project: bronze, intermediate, silver, gold, seeds, tests
+deploy/           systemd unit, crontab, job and health-check scripts
+tests/            pytest
+```
 
 ## License
-[MIT](LICENSE)
+
+[MIT](LICENSE). Prayer schedules © Kemenag RI.
