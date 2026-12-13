@@ -7,9 +7,10 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 ## What it does
 
 - **Pick your district:** with buttons (province → regency/city → district), or share your location and the bot finds the nearest district.
+- **More than one location:** keep a home district and add others for certain days and hours with `/schedule` (e.g. the office, Mon–Fri 08:00–17:00).
 - **Reminders:** for each of the 8 daily times (Imsak, Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya), one message 30 minutes before, and one when it starts.
-- **Tomorrow's schedule** every night at 21:00, in your district's own time zone (WIB, WITA or WIT).
-- **Commands:** `/location`, `/today`, `/tomorrow`, `/stop`, `/help`.
+- **Tomorrow's schedule** every night at 21:00, in your home district's time zone (WIB, WITA or WIT).
+- **Commands:** `/location`, `/schedule`, `/today`, `/tomorrow`, `/stop`, `/help`.
 - **Always up to date:** the schedule is fetched monthly as a backup and again the day before. If Kemenag changes a time, the newer one wins and the change is logged.
 
 ## What the messages look like
@@ -190,7 +191,7 @@ flowchart TD
     class GOLD out
 ```
 
-Because `jadwal_at` is an exact timestamp, "what is due now?" is one indexed range query, whichever of the three time zones a district is in.
+Because `jadwal_at` is an exact timestamp in the district's own time zone, it compares correctly across WIB, WITA and WIT.
 
 ### Tests
 
@@ -232,13 +233,23 @@ Sharing a location works the same way. The bot finds the nearest district point 
 
 Every change is logged to `app.subscription_events` (`subscribe`, `change_region`, `resubscribe`, `unsubscribe`, `blocked`), so sign-ups and churn can be analysed later. `app.subscriptions` only holds the current state.
 
+### Locations by day and time
+
+`/schedule` adds a district with a set of weekdays and a time window, all with buttons (or a typed range such as `08:00-17:00`). For each prayer the bot picks exactly one district:
+
+- A rule applies when that prayer's local time **in the rule's district** falls inside its window. The start is included, the end is not.
+- Otherwise the **home district** is used, and the bot says so.
+- Rules of one user can't overlap. A window may run past midnight, and belongs to the day it starts.
+
+Rules are stored in `app.schedule_rules`. Removing one only sets `removed_at`, so the history is kept.
+
 ### Sending reminders
 
 A job inside the bot runs at the start of every minute:
 
 ```mermaid
 flowchart TD
-    T(["Every minute"]) --> DUE["Find what is due<br/>reminders whose send time fell in the last 5 min<br/>nightly schedules after 21:00 local time"]
+    T(["Every minute"]) --> DUE["Find what is due<br/>reminders whose send time fell in the last 5 min,<br/>each from the district that applies then<br/>nightly schedules after 21:00 local time"]
     DUE --> SENT{"Already sent?<br/>app.deliveries"}
     SENT -- "yes" --> SKIP["Skip"]
     SENT -- "no" --> CLAIM["Claim it first<br/>insert into app.deliveries"]
@@ -338,7 +349,18 @@ crontab -u prayer /opt/prayer/app/deploy/crontab
 timedatectl set-timezone Asia/Jakarta
 ```
 
-To update: `su - prayer -c 'cd app && git pull && ~/.local/bin/uv sync --no-group dev' && systemctl restart prayer-bot`
+To update: `su - prayer -c 'cd app && git pull && ~/.local/bin/uv sync --no-group dev && ~/.local/bin/uv run --no-sync --env-file .env prayer-reminder init-db' && systemctl restart prayer-bot`
+
+### Announcing an update
+
+Write the note as plain text in `announcements/`, preview it, then send it:
+
+```bash
+uv run --env-file .env prayer-reminder announce announcements/<file>.txt          # only to ALERT_CHAT_ID
+uv run --env-file .env prayer-reminder announce announcements/<file>.txt --send   # to every active subscriber
+```
+
+Each send is recorded in `app.deliveries` under the file name, so running it again never sends anyone the same note twice.
 
 ## Run it yourself
 
@@ -359,6 +381,7 @@ uv run pytest
 | `fetch-monthly [--bulan YYYY-MM] [--wilayah ID ...]` | One month per district; defaults to next month and subscribed districts |
 | `fetch-daily [--tanggal YYYY-MM-DD] [--wilayah ID ...]` | One day per district; defaults to tomorrow (WIB) and subscribed districts |
 | `bot` | Run the Telegram bot and the reminder sender |
+| `announce FILE [--send]` | Preview a release note, or send it to all subscribers |
 
 Add `--dry-run --wilayah <id>` to call the API without a database. Every command records its run in `ops.ingestion_runs` and exits with code 1 if any request failed.
 
@@ -379,14 +402,18 @@ Add `--dry-run --wilayah <id>` to call the API without a database. Every command
 ```
 src/prayer_reminder/
   kemenag.py      API client (throttling, retries, validation)
-  cli.py          init-db, load-regions, fetch-monthly, fetch-daily, bot
+  cli.py          init-db, load-regions, fetch-monthly, fetch-daily, bot, announce
   db.py           all SQL used by the app
   bot.py          Telegram handlers and the region picker
+  rules_bot.py    the /schedule button flow
+  schedule.py     which district applies to which prayer
+  announce.py     release notes to subscribers
   sender.py       the every-minute reminder job
   messages.py     every message the bot sends
   sql/            schema migrations for raw, app and ops
 transform/        dbt project: bronze, intermediate, silver, gold, seeds, tests
 deploy/           systemd unit, crontab, job and health-check scripts
+announcements/    release notes sent through the bot
 tests/            pytest
 ```
 

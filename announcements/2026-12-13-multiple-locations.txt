@@ -1,0 +1,11 @@
+📣 New: more than one location
+
+You can now use different districts on different days and times, for example your office on Mon–Fri 08:00–17:00.
+
+How it works:
+• Your current district is now your "home" district.
+• Send /schedule to add another district, then pick its days and hours.
+• Prayer times inside those hours follow that district.
+• At all other times you'll keep getting your home district.
+
+If you add nothing, your reminders stay exactly as they are.

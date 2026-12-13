@@ -21,6 +21,7 @@ import logging
 import os
 import sys
 from datetime import date, datetime, timedelta
+from functools import cache, partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -46,9 +47,10 @@ from telegram.ext import (
     filters,
 )
 
-from prayer_reminder import db
+from prayer_reminder import db, rules_bot
 from prayer_reminder.kemenag import KemenagClient, KemenagError
-from prayer_reminder.messages import HELP, format_schedule, short_name
+from prayer_reminder.messages import HELP, format_plan, format_schedule, short_name
+from prayer_reminder.schedule import plan_day
 from prayer_reminder.sender import send_due
 
 log = logging.getLogger("prayer_reminder.bot")
@@ -60,35 +62,37 @@ COLUMNS = 2
 # ---------------- pure helpers (unit-tested) ----------------
 
 
-def build_picker(items: list[tuple[int, str]], level: str, parent: int, page: int) -> InlineKeyboardMarkup:
+def build_picker(items: list[tuple[int, str]], level: str, parent: int, page: int,
+                 prefix: str = "") -> InlineKeyboardMarkup:
     """Paginated inline keyboard.
 
     Callback data (max 64 bytes):
       L:<level>:<parent>:<page>   list regions of `level` under `parent`
       S:<wilayah_id>              district chosen
     level is p (provinces), k (regencies of a province), c (districts of a regency).
+    prefix "R" marks a picker for a /schedule rule instead of the home district.
     """
     n_pages = max(1, -(-len(items) // PAGE_SIZE))
     page = min(max(page, 0), n_pages - 1)
     chunk = items[page * PAGE_SIZE:(page + 1) * PAGE_SIZE]
 
     def target(wid: int) -> str:
-        return {"p": f"L:k:{wid}:0", "k": f"L:c:{wid}:0", "c": f"S:{wid}"}[level]
+        return prefix + {"p": f"L:k:{wid}:0", "k": f"L:c:{wid}:0", "c": f"S:{wid}"}[level]
 
     buttons = [InlineKeyboardButton(short_name(nama), callback_data=target(wid)) for wid, nama in chunk]
     rows = [buttons[i:i + COLUMNS] for i in range(0, len(buttons), COLUMNS)]
 
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton("‹ Previous", callback_data=f"L:{level}:{parent}:{page - 1}"))
+        nav.append(InlineKeyboardButton("‹ Previous", callback_data=f"{prefix}L:{level}:{parent}:{page - 1}"))
     if page < n_pages - 1:
-        nav.append(InlineKeyboardButton("Next ›", callback_data=f"L:{level}:{parent}:{page + 1}"))
+        nav.append(InlineKeyboardButton("Next ›", callback_data=f"{prefix}L:{level}:{parent}:{page + 1}"))
     if nav:
         rows.append(nav)
     if level == "k":
-        rows.append([InlineKeyboardButton("« Change province", callback_data="L:p:0:0")])
+        rows.append([InlineKeyboardButton("« Change province", callback_data=f"{prefix}L:p:0:0")])
     elif level == "c":
-        rows.append([InlineKeyboardButton("« Change regency/city", callback_data=f"L:k:{parent // 100}:0")])
+        rows.append([InlineKeyboardButton("« Change regency/city", callback_data=f"{prefix}L:k:{parent // 100}:0")])
     return InlineKeyboardMarkup(rows)
 
 
@@ -201,11 +205,11 @@ async def _run(fn, *args):
     return await asyncio.to_thread(fn, *args)
 
 
-async def _province_picker(pool: ConnectionPool) -> InlineKeyboardMarkup:
+async def _province_picker(pool: ConnectionPool, prefix: str = "") -> InlineKeyboardMarkup:
     def q():
         with pool.connection() as conn:
             return db.list_regions(conn, "provinsi")
-    return build_picker(await _run(q), "p", 0, 0)
+    return build_picker(await _run(q), "p", 0, 0, prefix)
 
 
 async def _active_region(pool: ConnectionPool, chat_id: int) -> dict | None:
@@ -262,11 +266,17 @@ async def _send_schedule(update: Update, ctx: ContextTypes.DEFAULT_TYPE, days_ah
         await update.message.reply_text("Choose your district first with /location.")
         return
     d = _local_today(region["timezone"]) + timedelta(days=days_ahead)
-    times = await _run(times_for_day, pool, region["wilayah_id"], d)
-    if not times:
+
+    def q():
+        with pool.connection() as conn:
+            times = cache(partial(db.times_for_day, conn))
+            plan = plan_day(d, region["wilayah_id"], db.list_rules(conn, update.effective_chat.id), times)
+            return plan, {w: db.get_region(conn, w) for _, _, w in plan}
+    plan, regions = await _run(q)
+    if not plan:
         await update.message.reply_text("That schedule isn't available yet. Please try again later.")
         return
-    await update.message.reply_html(format_schedule(region["label"], d, region["zona_kode"], times))
+    await update.message.reply_html(format_plan(d, plan, regions))
 
 
 async def cmd_today(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -283,7 +293,19 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     parts = (query.data or "").split(":")
     pool = _pool(ctx)
 
-    if parts[0] == "L" and len(parts) == 4:
+    if parts[0] == "A":
+        await query.edit_message_text("Which district? Choose a province:",
+                                      reply_markup=await _province_picker(pool, "R"))
+    elif parts[0] == "X" and len(parts) == 2:
+        await rules_bot.remove(update, ctx, int(parts[1]))
+    elif parts[0] == "RS" and len(parts) == 2:
+        await rules_bot.district_chosen(update, ctx, int(parts[1]))
+    elif parts[0] == "D" and len(parts) == 2:
+        await rules_bot.days_chosen(update, ctx, parts[1])
+    elif parts[0] == "T" and len(parts) == 2:
+        await rules_bot.time_chosen(update, ctx, parts[1])
+    elif parts[0] in ("L", "RL") and len(parts) == 4:
+        prefix = parts[0][:-1]
         level, parent, page = parts[1], int(parts[2]), int(parts[3])
         db_level = {"p": "provinsi", "k": "kabupaten", "c": "kecamatan"}[level]
 
@@ -296,7 +318,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         title = {"p": "Choose a province", "k": "Choose a regency/city", "c": "Choose a district"}[level]
         if parent_region:
             title += f" in {short_name(parent_region['nama'])}"
-        await query.edit_message_text(f"{title}:", reply_markup=build_picker(items, level, parent, page))
+        await query.edit_message_text(f"{title}:", reply_markup=build_picker(items, level, parent, page, prefix))
 
     elif parts[0] == "S" and len(parts) == 2:
         await query.edit_message_text("⏳ Getting your schedule…")
@@ -339,16 +361,34 @@ async def _subscribe(ctx: ContextTypes.DEFAULT_TYPE, chat_id: int, wilayah_id: i
         return "Sorry, I don't recognise that district. Please try /location again."
     log.info("chat %s: %s -> %s (%s)", chat_id, event, wilayah_id, via)
 
-    today = _local_today(region["timezone"])
-    stored = await _run(backfill_months, pool, wilayah_id, today)
-    if stored:
-        ctx.bot_data["dbt"].request()
+    today = await _ensure_schedule(ctx, wilayah_id)
 
     times = await _run(times_for_day, pool, wilayah_id, today)
-    header = "✅ Location saved. You'll get a reminder for every prayer time.\n\n"
+    header = "✅ Home district saved. You'll get a reminder for every prayer time.\n\n"
+
+    def rules():
+        with pool.connection() as conn:
+            return db.list_rules(conn, chat_id)
+    if await _run(rules):
+        header += "Your other locations in /schedule still apply in their windows.\n\n"
+    else:
+        header += "Also somewhere else on certain days or hours? Add it with /schedule.\n\n"
     if not times:
         return header + f"<b>{html.escape(region['label'])}</b>\nToday's schedule isn't available yet."
     return header + format_schedule(region["label"], today, region["zona_kode"], times)
+
+
+async def _ensure_schedule(ctx: ContextTypes.DEFAULT_TYPE, wilayah_id: int) -> date:
+    """Make sure a newly chosen district has schedule data. Returns its local today."""
+    pool = _pool(ctx)
+
+    def timezone():
+        with pool.connection() as conn:
+            return db.get_region(conn, wilayah_id)["timezone"]
+    today = _local_today(await _run(timezone))
+    if await _run(backfill_months, pool, wilayah_id, today):
+        ctx.bot_data["dbt"].request()
+    return today
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -366,7 +406,8 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 async def _post_init(app: Application) -> None:
     app.bot_data["pool"].open(wait=True, timeout=30)
     await app.bot.set_my_commands([
-        BotCommand("location", "Choose or change your district"),
+        BotCommand("location", "Choose or change your home district"),
+        BotCommand("schedule", "Other districts by day and time"),
         BotCommand("today", "Today's schedule"),
         BotCommand("tomorrow", "Tomorrow's schedule"),
         BotCommand("stop", "Stop reminders"),
@@ -395,14 +436,17 @@ def build_app(token: str) -> Application:
     app.bot_data["pool"] = ConnectionPool(db.database_url(), min_size=1, max_size=4, open=False,
                                           check=ConnectionPool.check_connection)
     app.bot_data["dbt"] = DbtRefresher()
+    app.bot_data["ensure_schedule"] = _ensure_schedule
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("location", cmd_location))
+    app.add_handler(CommandHandler("schedule", rules_bot.cmd_schedule))
     app.add_handler(CommandHandler("today", cmd_today))
     app.add_handler(CommandHandler("tomorrow", cmd_tomorrow))
     app.add_handler(CommandHandler("stop", cmd_stop))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.LOCATION, on_location))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, rules_bot.on_text))
     app.add_error_handler(on_error)
     return app
 

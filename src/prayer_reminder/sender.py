@@ -15,7 +15,10 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from functools import cache, partial
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from psycopg_pool import ConnectionPool
 from telegram.constants import ParseMode
@@ -26,9 +29,10 @@ from prayer_reminder import db
 from prayer_reminder.messages import (
     NIGHTLY_SCHEDULE_HOUR,
     REMINDER_LEAD_MINUTES,
-    format_schedule,
+    format_plan,
     reminder_text,
 )
+from prayer_reminder.schedule import due_entries, plan_day
 
 log = logging.getLogger("prayer_reminder.sender")
 
@@ -40,34 +44,50 @@ HEARTBEAT = Path("logs/sender.heartbeat")
 
 async def send_due(ctx: ContextTypes.DEFAULT_TYPE) -> None:
     pool: ConnectionPool = ctx.bot_data["pool"]
-    reminders, nightly = await asyncio.to_thread(_load_due, pool)
+    reminders, nightly = await asyncio.to_thread(_load_due, pool, datetime.now(UTC))
 
     for r in reminders:
-        text = reminder_text(r["kind"], r["waktu"], r["jam"], r["zona_kode"], r["wilayah_nama"])
-        await _deliver(ctx, pool, r["chat_id"], r["kind"], r["ref"], r["wilayah_id"], r["scheduled_for"], text)
+        await _deliver(ctx, pool, r["chat_id"], r["kind"], r["ref"], r["wilayah_id"], r["scheduled_for"], r["text"])
 
     for n in nightly:
-        times = await asyncio.to_thread(_times, pool, n["wilayah_id"], n["besok"])
-        if not times:
-            log.warning("no schedule for %s on %s; nightly message skipped", n["wilayah_id"], n["besok"])
-            continue
-        text = format_schedule(n["label"], n["besok"], n["zona_kode"], times, title="🌙 <b>Tomorrow's schedule</b>")
-        await _deliver(ctx, pool, n["chat_id"], "nightly_schedule", n["besok"].isoformat(), n["wilayah_id"],
-                       n["scheduled_for"], text)
+        await _deliver(ctx, pool, n["chat_id"], "nightly_schedule", n["ref"], n["wilayah_id"],
+                       n["scheduled_for"], n["text"])
 
     HEARTBEAT.parent.mkdir(exist_ok=True)
     HEARTBEAT.touch()
 
 
-def _load_due(pool: ConnectionPool) -> tuple[list[dict], list[dict]]:
+def _load_due(pool: ConnectionPool, now: datetime) -> tuple[list[dict], list[dict]]:
+    """Everything that should go out now, with its message text."""
     with pool.connection() as conn:
-        return (db.due_reminders(conn, REMINDER_LEAD_MINUTES, GRACE_MINUTES),
-                db.due_nightly(conn, NIGHTLY_SCHEDULE_HOUR))
+        region = cache(partial(db.get_region, conn))
+        times = cache(partial(db.times_for_day, conn))
+        reminders, nightly = [], []
 
+        for chat_id, home in db.active_subscriptions(conn):
+            rules = db.list_rules(conn, chat_id)
+            today = now.astimezone(ZoneInfo(region(home)["timezone"])).date()
+            # Yesterday and tomorrow too: a "30 minutes before" can cross midnight.
+            for d in (today - timedelta(days=1), today, today + timedelta(days=1)):
+                plan = plan_day(d, home, rules, times)
+                timezones = {w: region(w)["timezone"] for _, _, w in plan}
+                for e in due_entries(d, plan, timezones, now, timedelta(minutes=REMINDER_LEAD_MINUTES),
+                                     timedelta(minutes=GRACE_MINUTES)):
+                    r = region(e["wilayah_id"])
+                    text = reminder_text(e["kind"], e["waktu"], e["jam"], r["zona_kode"], r["nama"])
+                    reminders.append({**e, "chat_id": chat_id, "text": text})
 
-def _times(pool: ConnectionPool, wilayah_id: int, d) -> list[tuple[str, str]]:
-    with pool.connection() as conn:
-        return db.times_for_day(conn, wilayah_id, d)
+        for n in db.due_nightly(conn, NIGHTLY_SCHEDULE_HOUR):
+            plan = plan_day(n["besok"], n["wilayah_id"], db.list_rules(conn, n["chat_id"]), times)
+            if not plan:
+                log.warning("no schedule for %s on %s; nightly message skipped", n["wilayah_id"], n["besok"])
+                continue
+            regions = {w: region(w) for _, _, w in plan}
+            text = format_plan(n["besok"], plan, regions, title="🌙 <b>Tomorrow's schedule</b>")
+            nightly.append({**n, "ref": n["besok"].isoformat(), "text": text})
+
+    reminders.sort(key=lambda r: (r["scheduled_for"], r["chat_id"]))
+    return reminders, nightly
 
 
 def _db(pool: ConnectionPool, fn: Callable, *args) -> Awaitable:

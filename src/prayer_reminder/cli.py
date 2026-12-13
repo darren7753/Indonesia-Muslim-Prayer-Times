@@ -5,6 +5,7 @@
     uv run prayer-reminder fetch-monthly              # next month, subscribed regions
     uv run prayer-reminder fetch-daily                # tomorrow, subscribed regions
     uv run prayer-reminder bot                        # run the Telegram bot (long polling)
+    uv run prayer-reminder announce FILE [--send]     # release note: preview to ALERT_CHAT_ID, or send
 
 Add --dry-run (with --wilayah) to call the API without touching the database.
 Exit code is 1 if any request failed, so cron can alert on it.
@@ -165,6 +166,12 @@ def cmd_fetch_daily(args) -> int:
     return code
 
 
+def cmd_announce(args) -> int:
+    from prayer_reminder import announce  # imported lazily, like the bot
+
+    return announce.run(args.file, send=args.send)
+
+
 def cmd_bot(_args) -> int:
     from prayer_reminder import bot  # imported lazily: only this command needs telegram
 
@@ -217,6 +224,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--wilayah", type=int, nargs="+", help="region ids (default: active subscriptions)")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(func=cmd_fetch_daily)
+
+    s = sub.add_parser("announce", help="send a release note through the bot (preview unless --send)")
+    s.add_argument("file", help="plain-text message, e.g. announcements/2026-12-13-locations.txt")
+    s.add_argument("--send", action="store_true", help="send to every active subscriber")
+    s.set_defaults(func=cmd_announce)
 
     s = sub.add_parser("bot", help="run the Telegram bot (long polling)")
     s.set_defaults(func=cmd_bot)

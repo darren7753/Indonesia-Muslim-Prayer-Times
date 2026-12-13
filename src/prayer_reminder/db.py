@@ -12,6 +12,8 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
+from prayer_reminder.schedule import Rule, overlapping
+
 
 def connect() -> psycopg.Connection:
     return psycopg.connect(database_url())
@@ -54,7 +56,12 @@ def insert_daily(conn, wilayah_id: int, tanggal: str, url: str, payload: Any) ->
 
 def active_wilayah_ids(conn) -> list[int]:
     rows = conn.execute(
-        "select distinct wilayah_id from app.subscriptions where is_active order by 1"
+        """select wilayah_id from app.subscriptions where is_active
+           union
+           select r.wilayah_id from app.schedule_rules r
+           join app.subscriptions s on s.chat_id = r.chat_id and s.is_active
+           where r.removed_at is null
+           order by 1"""
     ).fetchall()
     return [r[0] for r in rows]
 
@@ -220,43 +227,50 @@ def unsubscribe_blocked(conn, chat_id: int) -> None:
 # ---------------- sender ----------------
 
 
-def due_reminders(conn, lead_minutes: int, grace_minutes: int) -> list[dict]:
-    """Reminders whose send time is in (now - grace, now] and that haven't been
-    sent. Two per schedule entry: `lead_minutes` before, and at the time."""
+def active_subscriptions(conn) -> list[tuple[int, int]]:
+    """(chat_id, home wilayah_id) for everyone with reminders on."""
+    return conn.execute(
+        "select chat_id, wilayah_id from app.subscriptions where is_active order by chat_id"
+    ).fetchall()
+
+
+def list_rules(conn, chat_id: int) -> list[Rule]:
     rows = conn.execute(
-        """with kinds (kind, lead) as (
-               values ('reminder_before', make_interval(mins => %(lead)s)),
-                      ('reminder_start',  interval '0')
-           )
-           select s.chat_id, k.kind, j.jadwal_key as ref, j.wilayah_id, j.wilayah_nama,
-                  j.waktu, to_char(j.jam, 'HH24:MI') as jam, j.zona_kode,
-                  j.jadwal_at - k.lead as scheduled_for
-           from app.subscriptions s
-           join gold.dm_jadwal_salat j on j.wilayah_id = s.wilayah_id
-           cross join kinds k
-           where s.is_active
-             -- sargable range on the jadwal_at index, then the exact window
-             and j.jadwal_at >  now() - make_interval(mins => %(grace)s)
-             and j.jadwal_at <= now() + make_interval(mins => %(lead)s)
-             and j.jadwal_at - k.lead <= now()
-             and j.jadwal_at - k.lead >  now() - make_interval(mins => %(grace)s)
-             and not exists (
-                 select 1 from app.deliveries d
-                 where d.chat_id = s.chat_id and d.kind = k.kind and d.ref = j.jadwal_key
-                   and d.status = 'sent'
-             )
-           order by scheduled_for, s.chat_id""",
-        {"lead": lead_minutes, "grace": grace_minutes},
+        """select wilayah_id, days, start_time, end_time, id from app.schedule_rules
+           where chat_id = %s and removed_at is null order by id""",
+        (chat_id,),
+    ).fetchall()
+    return [Rule(w, tuple(d), a, b, i) for w, d, a, b, i in rows]
+
+
+def add_rule(conn, chat_id: int, rule: Rule) -> Rule | None:
+    """Store a rule unless it overlaps one; returns the clashing rule if so."""
+    # Locking the subscription row stops two quick taps adding the same rule.
+    conn.execute("select 1 from app.subscriptions where chat_id = %s for update", (chat_id,))
+    clash = overlapping(rule, list_rules(conn, chat_id))
+    if clash is None:
+        conn.execute(
+            """insert into app.schedule_rules (chat_id, wilayah_id, days, start_time, end_time)
+               values (%s, %s, %s, %s, %s)""",
+            (chat_id, rule.wilayah_id, list(rule.days), rule.start, rule.end),
+        )
+    conn.commit()
+    return clash
+
+
+def remove_rule(conn, chat_id: int, rule_id: int) -> None:
+    conn.execute(
+        "update app.schedule_rules set removed_at = now() where id = %s and chat_id = %s and removed_at is null",
+        (rule_id, chat_id),
     )
-    cols = [c.name for c in rows.description]
-    return [dict(zip(cols, r)) for r in rows.fetchall()]
+    conn.commit()
 
 
 def due_nightly(conn, hour: int) -> list[dict]:
     """Active chats whose local time is past `hour` and that haven't had
     tomorrow's schedule yet. Local = the subscribed district's time zone."""
     rows = conn.execute(
-        """select s.chat_id, w.wilayah_id, w.label, w.zona_kode,
+        """select s.chat_id, w.wilayah_id,
                   (now() at time zone w.timezone)::date + 1 as besok,
                   ((now() at time zone w.timezone)::date + make_time(%(hour)s, 0, 0)) at time zone w.timezone
                       as scheduled_for
