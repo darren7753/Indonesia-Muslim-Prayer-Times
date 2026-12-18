@@ -19,15 +19,18 @@ Examples for Kelapa Gading, Jakarta Utara.
 
 **30 minutes before** each time:
 
-> ⏰ **Maghrib** in 30 minutes, at 18:04 WIB.<br/>
+> ⏰ **Maghrib** in 30 minutes, at 18:04 WIB.
+>
 > *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
-> ⏰ **Sunrise** in 30 minutes, at 05:29 WIB. Pray Subuh before then if you haven't yet.<br/>
+> ⏰ **Sunrise** in 30 minutes, at 05:29 WIB. Pray Subuh before then if you haven't yet.
+>
 > *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
 **When it starts.** The five obligatory prayers:
 
-> 🕌 It's time for **Maghrib** prayer – 18:04 WIB.<br/>
+> 🕌 It's time for **Maghrib** prayer – 18:04 WIB.
+>
 > *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
 The other three times have their own wording:

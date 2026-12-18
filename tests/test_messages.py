@@ -35,14 +35,14 @@ def test_format_schedule_title():
 
 def test_reminder_before():
     assert reminder_text("reminder_before", "Maghrib", "18:04", "WIB", "Kelapa Gading") == (
-        "⏰ <b>Maghrib</b> in 30 minutes, at 18:04 WIB.\n<i>Kelapa Gading</i>"
+        "⏰ <b>Maghrib</b> in 30 minutes, at 18:04 WIB.\n\n<i>Kelapa Gading</i>"
     )
     assert "Pray Subuh before then" in reminder_text("reminder_before", "Terbit", "05:29", "WIB", "x")
 
 
 def test_reminder_start():
     assert reminder_text("reminder_start", "Dzuhur", "11:50", "WITA", "Makassar") == (
-        "🕌 It's time for <b>Dzuhur</b> prayer – 11:50 WITA.\n<i>Makassar</i>"
+        "🕌 It's time for <b>Dzuhur</b> prayer – 11:50 WITA.\n\n<i>Makassar</i>"
     )
     assert "Stop eating" in reminder_text("reminder_start", "Imsak", "03:59", "WIB", "x")
     assert "Subuh time has ended" in reminder_text("reminder_start", "Terbit", "05:29", "WIB", "x")

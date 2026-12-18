@@ -135,4 +135,4 @@ def reminder_text(kind: str, waktu: str, jam: str, zona: str, place: str) -> str
             "Terbit": f"🌅 <b>Sunrise</b> – {at}. Subuh time has ended.",
             "Duha": f"☀️ <b>Duha</b> time has started – {at}.",
         }.get(waktu, f"🕌 It's time for <b>{name}</b> prayer – {at}.")
-    return f"{body}\n<i>{html.escape(place)}</i>"
+    return f"{body}\n\n<i>{html.escape(place)}</i>"
