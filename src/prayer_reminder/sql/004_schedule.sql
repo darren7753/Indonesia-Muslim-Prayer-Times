@@ -14,6 +14,8 @@ create table if not exists app.schedule_rules (
 create index if not exists schedule_rules_chat on app.schedule_rules (chat_id) where removed_at is null;
 
 -- 'announcement': release notes sent with `prayer-reminder announce`.
+-- 'location_change': a /schedule window started or ended.
+-- init-db re-runs every file, so add new kinds to this list, not in a later file.
 alter table app.deliveries drop constraint if exists deliveries_kind_check;
 alter table app.deliveries add constraint deliveries_kind_check
-    check (kind in ('reminder_before', 'reminder_start', 'nightly_schedule', 'announcement'));
+    check (kind in ('reminder_before', 'reminder_start', 'nightly_schedule', 'announcement', 'location_change'));

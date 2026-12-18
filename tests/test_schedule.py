@@ -2,12 +2,19 @@ from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from prayer_reminder.bot import build_picker
-from prayer_reminder.messages import format_plan, format_rules
+from prayer_reminder.messages import (
+    format_day,
+    format_rules,
+    location_change_text,
+)
 from prayer_reminder.rules_bot import toggle_days
 from prayer_reminder.schedule import (
     Rule,
     days_text,
+    due_change,
     due_entries,
+    locations_for_day,
+    next_entry,
     overlapping,
     parse_range,
     plan_day,
@@ -80,11 +87,79 @@ def test_messages_name_the_home_district_as_fallback():
             labels[HOME], rules, labels)
 
 
-def test_format_plan_groups_by_district():
-    regions = {w: {"label": n, "zona_kode": "WIB"} for w, n in ((HOME, "Home"), (OFFICE, "Office"))}
-    text = format_plan(MON, plan_day(MON, HOME, [WORK], times), regions)
-    assert text.count("📍") == 3
-    assert text.index("Office") < text.index("11:51") < text.index("18:05")
+REGIONS = {w: {"label": f"{n}, Kota <X>", "zona_kode": "WIB", "timezone": "Asia/Jakarta"}
+           for w, n in ((HOME, "Home"), (OFFICE, "Office"), (3, "Third"))}
+ZONES = {w: "Asia/Jakarta" for w in REGIONS}
+GRACE = timedelta(minutes=5)
+
+
+def at(d, h, m=0, s=0):
+    return datetime(d.year, d.month, d.day, h, m, s, tzinfo=ZoneInfo("Asia/Jakarta"))
+
+
+def day_text(d, rules):
+    locations = locations_for_day(d, HOME, rules)
+    return format_day(d, locations, {w: TIMES[w] for w, _ in locations}, REGIONS)
+
+
+def test_format_day_lists_every_time_for_each_location():
+    text = day_text(MON, [WORK])
+    home, office = text.split("📍")
+    assert "🏠" in home and "Mon–Fri, 08:00–17:00" in office
+    assert all(j in home for _, j in TIMES[HOME]) and all(j in office for _, j in TIMES[OFFICE])
+    assert "Office" not in day_text(SAT, [WORK])
+
+
+def test_locations_for_day_counts_windows_past_midnight():
+    friday_night = Rule(OFFICE, (5,), time(18), time(6))
+    assert [w for w, _ in locations_for_day(SAT, HOME, [friday_night])] == [HOME, OFFICE]
+
+
+def test_location_change_start_and_end():
+    start = due_change(HOME, [WORK], ZONES, at(MON, 8, 2, 30), GRACE)
+    assert (start.at, start.until, start.rule) == (at(MON, 8), at(MON, 17), WORK)
+    plans = {MON: plan_day(MON, HOME, [WORK], times)}
+    assert location_change_text(start, next_entry(start.at, plans, ZONES), REGIONS) == (
+        "📍 Your location is now <b>Office, Kota &lt;X&gt;</b>\n\n"
+        "Prayer times follow this district until 17:00 WIB.\nNext: <b>Dzuhur</b> at 11:51 WIB.")
+    end = due_change(HOME, [WORK], ZONES, at(MON, 17), GRACE)
+    assert location_change_text(end, next_entry(end.at, plans, ZONES), REGIONS) == (
+        "🏠 You're back to your home district, <b>Home, Kota &lt;X&gt;</b>\n\n"
+        "Your Office, Kota &lt;X&gt; hours (08:00–17:00) have ended.\nNext: <b>Maghrib</b> at 18:05 WIB.")
+
+
+def test_no_location_change_outside_the_edges():
+    for now in (at(MON, 7, 59, 59), at(MON, 8, 5), at(MON, 12), at(SAT, 8)):
+        assert due_change(HOME, [WORK], ZONES, now, GRACE) is None
+    assert due_change(HOME, [Rule(HOME, (1,), time(8), time(17))], ZONES, at(MON, 8), GRACE) is None
+
+
+def test_back_to_back_locations_make_one_change():
+    third = Rule(3, (1,), time(17), time(20), id=2)
+    c = due_change(HOME, [WORK, third], ZONES, at(MON, 17), GRACE)
+    assert (c.wilayah_id, c.until) == (3, at(MON, 20))
+
+
+def test_all_day_window_changes_only_at_its_first_and_last_day():
+    all_day = Rule(OFFICE, (1, 2, 3, 4, 5), time(0), time(0))
+    tue = MON + timedelta(days=1)
+    assert due_change(HOME, [all_day], ZONES, at(tue, 0), GRACE) is None
+    start = due_change(HOME, [all_day], ZONES, at(MON, 0), GRACE)
+    assert "until Saturday 00:00 WIB" in location_change_text(start, None, REGIONS)
+    end = due_change(HOME, [all_day], ZONES, at(SAT, 0), GRACE)
+    assert "hours (Mon–Fri, all day) have ended" in location_change_text(end, None, REGIONS)
+
+
+def test_rule_saved_after_the_edge_is_not_announced():
+    late = Rule(OFFICE, (1,), time(8), time(17), created_at=at(MON, 8, 1))
+    assert due_change(HOME, [late], ZONES, at(MON, 8, 2), GRACE) is None
+    assert due_change(HOME, [late], ZONES, at(MON, 17), GRACE) is not None
+
+
+def test_location_change_uses_the_rule_districts_timezone():
+    zones = {HOME: "Asia/Jakarta", OFFICE: "Asia/Makassar"}
+    assert due_change(HOME, [WORK], zones, at(MON, 7), GRACE).at == at(MON, 7)
+    assert due_change(HOME, [WORK], zones, at(MON, 8), GRACE) is None
 
 
 def test_rule_picker_keeps_its_prefix():

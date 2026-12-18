@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import html
-from datetime import date
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
-from prayer_reminder.schedule import Rule, days_text, window_text
+from prayer_reminder.schedule import LocationChange, Rule, days_text, window_text
 
 REMINDER_LEAD_MINUTES = 30
 NIGHTLY_SCHEDULE_HOUR = 21  # local time of the subscribed district
@@ -79,23 +80,47 @@ def format_rules(home_label: str, rules: list[Rule], labels: dict[int, str]) -> 
     return "\n".join(lines)
 
 
-def format_plan(d: date, plan: list[tuple[str, str, int]], regions: dict[int, dict], title: str = "") -> str:
-    """A day's schedule. Consecutive prayers in the same district share a block."""
-    if len({w for _, _, w in plan}) == 1:
-        region = regions[plan[0][2]]
-        return format_schedule(region["label"], d, region["zona_kode"], [(n, j) for n, j, _ in plan], title)
-    width = max(len(display_name(n)) for n, _, _ in plan)
-    blocks: list[tuple[int, list[str]]] = []
-    for waktu, jam, wid in plan:
-        if not blocks or blocks[-1][0] != wid:
-            blocks.append((wid, []))
-        blocks[-1][1].append(f"{display_name(waktu).ljust(width)}  {jam}")
-    body = "\n".join(
-        f"📍 <b>{html.escape(regions[w]['label'])}</b> ({regions[w]['zona_kode']})\n<pre>" + "\n".join(rows) + "</pre>"
-        for w, rows in blocks
-    )
+def format_day(d: date, locations: list[tuple[int, list[Rule]]], times: dict[int, list[tuple[str, str]]],
+               regions: dict[int, dict], title: str = "") -> str:
+    """A day's full schedule for each location, home first."""
+    if len(locations) == 1:
+        region = regions[locations[0][0]]
+        return format_schedule(region["label"], d, region["zona_kode"], times[locations[0][0]], title)
+    blocks = []
+    for wid, rules in locations:
+        if not times[wid]:
+            continue
+        rows = [(display_name(w), j) for w, j in times[wid]]
+        width = max(len(w) for w, _ in rows)
+        windows = "".join(f"{days_text(r.days)}, {window_text(r.start, r.end)}\n" for r in rules)
+        blocks.append(f"{'📍' if rules else '🏠'} <b>{html.escape(regions[wid]['label'])}</b> "
+                      f"({regions[wid]['zona_kode']})\n{windows}"
+                      "<pre>" + "\n".join(f"{w.ljust(width)}  {j}" for w, j in rows) + "</pre>")
     head = f"{title}\n" if title else ""
-    return f"{head}{long_date(d)}\n\n{body}\n<i>{SOURCE}</i>"
+    return f"{head}{long_date(d)}\n\n" + "\n".join(blocks) + f"\n<i>{SOURCE}</i>"
+
+
+def location_change_text(change: LocationChange, upcoming: tuple[str, str, int] | None,
+                         regions: dict[int, dict]) -> str:
+    region = regions[change.wilayah_id]
+    label = html.escape(region["label"])
+    if change.rule:
+        lines = [f"📍 Your location is now <b>{label}</b>", ""]
+        if change.until:
+            until = change.until.astimezone(ZoneInfo(region["timezone"]))
+            day = f"{until:%A} " if change.until - change.at > timedelta(days=1) else ""
+            lines.append(f"Prayer times follow this district until {day}{until:%H:%M} {region['zona_kode']}.")
+    else:
+        ended = change.ended
+        window = window_text(ended.start, ended.end)
+        if ended.start == ended.end:
+            window = f"{days_text(ended.days)}, {window}"
+        lines = [f"🏠 You're back to your home district, <b>{label}</b>", "",
+                 f"Your {html.escape(regions[ended.wilayah_id]['label'])} hours ({window}) have ended."]
+    if upcoming:
+        waktu, jam, wid = upcoming
+        lines.append(f"Next: <b>{display_name(waktu)}</b> at {jam} {regions[wid]['zona_kode']}.")
+    return "\n".join(lines)
 
 
 def reminder_text(kind: str, waktu: str, jam: str, zona: str, place: str) -> str:

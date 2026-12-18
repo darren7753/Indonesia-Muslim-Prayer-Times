@@ -236,11 +236,11 @@ def active_subscriptions(conn) -> list[tuple[int, int]]:
 
 def list_rules(conn, chat_id: int) -> list[Rule]:
     rows = conn.execute(
-        """select wilayah_id, days, start_time, end_time, id from app.schedule_rules
+        """select wilayah_id, days, start_time, end_time, id, created_at from app.schedule_rules
            where chat_id = %s and removed_at is null order by id""",
         (chat_id,),
     ).fetchall()
-    return [Rule(w, tuple(d), a, b, i) for w, d, a, b, i in rows]
+    return [Rule(w, tuple(d), a, b, i, c) for w, d, a, b, i, c in rows]
 
 
 def add_rule(conn, chat_id: int, rule: Rule) -> Rule | None:

@@ -1,0 +1,9 @@
+📣 Update: clearer locations
+
+• Reminders now show your full location, not just the district name.
+
+If you added other locations with /schedule:
+• I'll tell you when your location changes, at the start and end of the hours you set.
+• The 21:00 message, /today and /tomorrow now list all 8 times for each location that applies that day.
+
+You don't need to change anything. To add or remove a location, send /schedule.

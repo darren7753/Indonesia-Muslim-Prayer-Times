@@ -10,8 +10,9 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, time, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -25,13 +26,23 @@ class Rule:
     start: time
     end: time
     id: int = 0
+    created_at: datetime | None = field(default=None, compare=False)
 
-    def minutes(self) -> set[int]:
+    @lru_cache(maxsize=1024)  # noqa: B019 - rules are small and immutable
+    def minutes(self) -> frozenset[int]:
         """Minutes of the week covered (Monday 00:00 = 0). Start is included,
         end is not."""
         start, end = _minute(self.start), _minute(self.end)
         length = (end - start) % (24 * 60) or 24 * 60
-        return {((d - 1) * 24 * 60 + start + i) % WEEK for d in self.days for i in range(length)}
+        return frozenset(((d - 1) * 24 * 60 + start + i) % WEEK for d in self.days for i in range(length))
+
+    def covers_at(self, at: datetime, timezone: str) -> bool:
+        local = at.astimezone(ZoneInfo(timezone))
+        return (local.isoweekday() - 1) * 24 * 60 + _minute(local.time()) in self.minutes()
+
+    def applies_on(self, d: date) -> bool:
+        midnight = (d.isoweekday() - 1) * 24 * 60
+        return not self.minutes().isdisjoint(range(midnight, midnight + 24 * 60))
 
     def covers(self, d: date, jam: str) -> bool:
         return (d.isoweekday() - 1) * 24 * 60 + _minute(time.fromisoformat(jam)) in self.minutes()
@@ -102,3 +113,55 @@ def due_entries(d: date, plan: list[tuple[str, str, int]], timezones: dict[int, 
                 due.append({"kind": kind, "waktu": waktu, "jam": jam, "wilayah_id": wilayah_id,
                             "ref": f"{d.isoformat()}:{waktu}", "scheduled_for": at - before})
     return due
+
+
+def locations_for_day(d: date, home: int, rules: list[Rule]) -> list[tuple[int, list[Rule]]]:
+    """Home first, then every other district with a window on that day."""
+    found: dict[int, list[Rule]] = {home: []}
+    for rule in sorted(rules, key=lambda r: r.id):
+        if rule.wilayah_id != home and rule.applies_on(d):
+            found.setdefault(rule.wilayah_id, []).append(rule)
+    return list(found.items())
+
+
+@dataclass(frozen=True)
+class LocationChange:
+    at: datetime
+    wilayah_id: int         # the district that applies from `at`
+    rule: Rule | None       # its rule; None = back to the home district
+    ended: Rule | None      # the rule that applied just before
+    until: datetime | None  # the next change
+
+
+def _rule_at(at: datetime, rules: list[Rule], timezones: dict[int, str]) -> Rule | None:
+    return next((r for r in sorted(rules, key=lambda r: r.id) if r.covers_at(at, timezones[r.wilayah_id])), None)
+
+
+def due_change(home: int, rules: list[Rule], timezones: dict[int, str], now: datetime,
+               grace: timedelta) -> LocationChange | None:
+    """The latest change of district in (now - grace, now], if any. Moving
+    between two windows of the same district is not a change."""
+    def district(rule: Rule | None) -> int:
+        return rule.wilayah_id if rule else home
+
+    minute = timedelta(minutes=1)
+    at = now.astimezone(UTC).replace(second=0, microsecond=0)
+    while at > now - grace:
+        before, after = _rule_at(at - minute, rules, timezones), _rule_at(at, rules, timezones)
+        if district(before) != district(after):
+            # A rule saved after its window's edge: the user was just told.
+            if any(r and r.created_at and r.created_at > at for r in (before, after)):
+                return None
+            until = next((t for i in range(1, WEEK + 1)
+                          if district(_rule_at(t := at + i * minute, rules, timezones)) != district(after)), None)
+            return LocationChange(at, district(after), after, before, until)
+        at -= minute
+    return None
+
+
+def next_entry(at: datetime, plans: dict[date, list[tuple[str, str, int]]],
+               timezones: dict[int, str]) -> tuple[str, str, int] | None:
+    """The first prayer time after `at`."""
+    entries = [(datetime.combine(d, time.fromisoformat(jam), ZoneInfo(timezones[w])), (waktu, jam, w))
+               for d, plan in plans.items() for waktu, jam, w in plan]
+    return min((e for e in entries if e[0] > at), default=(None, None), key=lambda e: e[0])[1]

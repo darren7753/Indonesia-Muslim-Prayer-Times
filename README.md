@@ -20,15 +20,15 @@ Examples for Kelapa Gading, Jakarta Utara.
 **30 minutes before** each time:
 
 > ⏰ **Maghrib** in 30 minutes, at 18:04 WIB.<br/>
-> *Kelapa Gading*
+> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
 > ⏰ **Sunrise** in 30 minutes, at 05:29 WIB. Pray Subuh before then if you haven't yet.<br/>
-> *Kelapa Gading*
+> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
 **When it starts.** The five obligatory prayers:
 
 > 🕌 It's time for **Maghrib** prayer – 18:04 WIB.<br/>
-> *Kelapa Gading*
+> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
 
 The other three times have their own wording:
 
@@ -57,6 +57,48 @@ The other three times have their own wording:
 
 `/today` and `/tomorrow` send the same schedule on request.
 
+**With more than one location**, for example home in Kelapa Gading and the office in Gambir on Mon–Fri 08:00–17:00, the schedule lists all 8 times for each location that applies that day:
+
+> 🌙 **Tomorrow's schedule**<br/>
+> Monday, 14 December 2026
+>
+> 🏠 **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta** (WIB)
+> ```
+> Imsak    03:59
+> Subuh    04:09
+> Sunrise  05:29
+> Duha     05:58
+> Dzuhur   11:50
+> Ashar    15:16
+> Maghrib  18:04
+> Isya     19:19
+> ```
+> 📍 **Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta** (WIB)<br/>
+> Mon–Fri, 08:00–17:00
+> ```
+> Imsak    03:59
+> Subuh    04:09
+> Sunrise  05:29
+> Duha     05:58
+> Dzuhur   11:51
+> Ashar    15:17
+> Maghrib  18:04
+> Isya     19:19
+> ```
+> *Source: Kemenag RI (sihat.kemenag.go.id)*
+
+**When the location changes**, at the start and end of those hours:
+
+> 📍 Your location is now **Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta**
+>
+> Prayer times follow this district until 17:00 WIB.<br/>
+> Next: **Dzuhur** at 11:51 WIB.
+
+> 🏠 You're back to your home district, **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta**
+>
+> Your Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta hours (08:00–17:00) have ended.<br/>
+> Next: **Maghrib** at 18:04 WIB.
+
 ## The big picture
 
 The bot and the scheduled jobs run on a small VPS in Jakarta. All data lives in Supabase Postgres and is modelled with dbt, so the server keeps no state and can be rebuilt from this repo.
@@ -74,7 +116,7 @@ flowchart LR
     subgraph supa["Supabase Postgres"]
         RAW[("raw<br/>API responses as received")]
         GOLD[("bronze → silver → gold<br/>dbt models")]
-        APP[("app<br/>subscriptions, deliveries")]
+        APP[("app<br/>subscriptions, rules, deliveries")]
     end
 
     TG -- "long polling" --> BOT
@@ -198,7 +240,7 @@ Because `jadwal_at` is an exact timestamp in the district's own time zone, it co
 - **dbt unit tests** with made-up data: the daily value wins, monthly fills the gaps, the newest fetch wins, and only real changes are logged.
 - **dbt data tests:** unique and valid region IDs, every district under a valid parent, every day has all 8 times in ascending order, and the gold contracts match. Failing rows are stored in `dbt_test__audit`.
 - **Source freshness:** a warning if the schedule tables stop being updated.
-- **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit and the message wording.
+- **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit, the message wording, and which district applies to each prayer (windows past midnight, overlaps, time zones).
 
 ## Telegram bot
 
@@ -226,7 +268,7 @@ sequenceDiagram
         B->>B: Start dbt build in the background
     end
     B->>DB: Today's times, from gold, or raw if dbt has not run yet
-    B-->>U: Location saved, plus today's schedule
+    B-->>U: Home district saved, plus today's schedule
 ```
 
 Sharing a location works the same way. The bot finds the nearest district point with a distance query on `gold.dm_wilayah`, and tells you how far away it is.
@@ -241,6 +283,8 @@ Every change is logged to `app.subscription_events` (`subscribe`, `change_region
 - Otherwise the **home district** is used, and the bot says so.
 - Rules of one user can't overlap. A window may run past midnight, and belongs to the day it starts.
 
+The bot sends a message when the district changes. Two windows back to back give one message, and changes between 21:00 and 05:00 arrive without a sound.
+
 Rules are stored in `app.schedule_rules`. Removing one only sets `removed_at`, so the history is kept.
 
 ### Sending reminders
@@ -249,7 +293,7 @@ A job inside the bot runs at the start of every minute:
 
 ```mermaid
 flowchart TD
-    T(["Every minute"]) --> DUE["Find what is due<br/>reminders whose send time fell in the last 5 min,<br/>each from the district that applies then<br/>nightly schedules after 21:00 local time"]
+    T(["Every minute"]) --> DUE["Find what is due<br/>reminders whose send time fell in the last 5 min,<br/>each from the district that applies then<br/>location changes in the last 5 min<br/>nightly schedules after 21:00 local time"]
     DUE --> SENT{"Already sent?<br/>app.deliveries"}
     SENT -- "yes" --> SKIP["Skip"]
     SENT -- "no" --> CLAIM["Claim it first<br/>insert into app.deliveries"]

@@ -21,7 +21,6 @@ import logging
 import os
 import sys
 from datetime import date, datetime, timedelta
-from functools import cache, partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -49,8 +48,8 @@ from telegram.ext import (
 
 from prayer_reminder import db, rules_bot
 from prayer_reminder.kemenag import KemenagClient, KemenagError
-from prayer_reminder.messages import HELP, format_plan, format_schedule, short_name
-from prayer_reminder.schedule import plan_day
+from prayer_reminder.messages import HELP, format_day, format_schedule, short_name
+from prayer_reminder.schedule import locations_for_day
 from prayer_reminder.sender import send_due
 
 log = logging.getLogger("prayer_reminder.bot")
@@ -269,14 +268,14 @@ async def _send_schedule(update: Update, ctx: ContextTypes.DEFAULT_TYPE, days_ah
 
     def q():
         with pool.connection() as conn:
-            times = cache(partial(db.times_for_day, conn))
-            plan = plan_day(d, region["wilayah_id"], db.list_rules(conn, update.effective_chat.id), times)
-            return plan, {w: db.get_region(conn, w) for _, _, w in plan}
-    plan, regions = await _run(q)
-    if not plan:
+            locations = locations_for_day(d, region["wilayah_id"], db.list_rules(conn, update.effective_chat.id))
+            return (locations, {w: db.times_for_day(conn, w, d) for w, _ in locations},
+                    {w: db.get_region(conn, w) for w, _ in locations})
+    locations, times, regions = await _run(q)
+    if not times[region["wilayah_id"]]:
         await update.message.reply_text("That schedule isn't available yet. Please try again later.")
         return
-    await update.message.reply_html(format_plan(d, plan, regions))
+    await update.message.reply_html(format_day(d, locations, times, regions))
 
 
 async def cmd_today(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
