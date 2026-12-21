@@ -15,92 +15,39 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 
 ## What the messages look like
 
-Examples for Kelapa Gading, Jakarta Utara.
+An example user lives in Kelapa Gading and works in Gambir, Mon–Fri 08:00–17:00.
 
-**30 minutes before** each time:
+**What the bot sends on its own:**
 
-> ⏰ **Maghrib** in 30 minutes, at 18:04 WIB.
->
-> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
+<table>
+<tr>
+<td width="33%" align="center"><img src="docs/media/telegram-reminders.webp" alt="Telegram: It's time for Subuh prayer, Sunrise in 30 minutes, Sunrise, and Duha time has started, each with the full location"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-locations.webp" alt="Telegram: at 08:00 the location changes to Gambir, the Dzuhur reminders follow Gambir, and at 17:00 it goes back to the home district, Kelapa Gading"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-tomorrow.webp" alt="Telegram: Tomorrow's schedule at 21:00, with all 8 times for Kelapa Gading and for Gambir"></td>
+</tr>
+<tr>
+<td align="center"><b>Reminders</b><br><sub>30 minutes before each time, and again when it starts</sub></td>
+<td align="center"><b>Location changes</b><br><sub>A message when another location's hours start, and when they end</sub></td>
+<td align="center"><b>Tomorrow's schedule</b><br><sub>Every night at 21:00, all 8 times for each location that applies</sub></td>
+</tr>
+</table>
 
-> ⏰ **Sunrise** in 30 minutes, at 05:29 WIB. Pray Subuh before then if you haven't yet.
->
-> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
+**What it answers:**
 
-**When it starts.** The five obligatory prayers:
+<table>
+<tr>
+<td width="33%" align="center"><img src="docs/media/telegram-choose-district.webp" alt="Telegram: /location, then DKI Jakarta, Jakarta Utara and Kelapa Gading; the bot saves the home district and shows today's schedule"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-add-location.webp" alt="Telegram: /schedule, Add a location, then Gambir, Weekdays and Office hours; the bot saves the second location"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-today.webp" alt="Telegram: /today, answered with today's 8 times for Kelapa Gading"></td>
+</tr>
+<tr>
+<td align="center"><b>Choose a district</b><br><sub><code>/location</code>, then province, regency or city, and district</sub></td>
+<td align="center"><b>Add another location</b><br><sub><code>/schedule</code>, then the district, days and hours</sub></td>
+<td align="center"><b>Any day on request</b><br><sub><code>/today</code> and <code>/tomorrow</code> send the same schedule</sub></td>
+</tr>
+</table>
 
-> 🕌 It's time for **Maghrib** prayer – 18:04 WIB.
->
-> *Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta*
-
-The other three times have their own wording:
-
-> 🌙 **Imsak** – 03:59 WIB. Stop eating and drinking if you're fasting.
-
-> 🌅 **Sunrise** – 05:29 WIB. Subuh time has ended.
-
-> ☀️ **Duha** time has started – 05:58 WIB.
-
-**Every night at 21:00:**
-
-> 🌙 **Tomorrow's schedule**<br/>
-> **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta**<br/>
-> Monday, 14 December 2026 (WIB)
-> ```
-> Imsak    03:59
-> Subuh    04:09
-> Sunrise  05:29
-> Duha     05:58
-> Dzuhur   11:50
-> Ashar    15:16
-> Maghrib  18:04
-> Isya     19:19
-> ```
-> *Source: Kemenag RI (sihat.kemenag.go.id)*
-
-`/today` and `/tomorrow` send the same schedule on request.
-
-**With more than one location**, for example home in Kelapa Gading and the office in Gambir on Mon–Fri 08:00–17:00, the schedule lists all 8 times for each location that applies that day:
-
-> 🌙 **Tomorrow's schedule**<br/>
-> Monday, 14 December 2026
->
-> 🏠 **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta** (WIB)
-> ```
-> Imsak    03:59
-> Subuh    04:09
-> Sunrise  05:29
-> Duha     05:58
-> Dzuhur   11:50
-> Ashar    15:16
-> Maghrib  18:04
-> Isya     19:19
-> ```
-> 📍 **Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta** (WIB)<br/>
-> Mon–Fri, 08:00–17:00
-> ```
-> Imsak    03:59
-> Subuh    04:09
-> Sunrise  05:29
-> Duha     05:58
-> Dzuhur   11:51
-> Ashar    15:17
-> Maghrib  18:04
-> Isya     19:19
-> ```
-> *Source: Kemenag RI (sihat.kemenag.go.id)*
-
-**When the location changes**, at the start and end of those hours:
-
-> 📍 Your location is now **Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta**
->
-> Prayer times follow this district until 17:00 WIB.<br/>
-> Next: **Dzuhur** at 11:51 WIB.
-
-> 🏠 You're back to your home district, **Kelapa Gading, Kota Administrasi Jakarta Utara, Daerah Khusus Ibukota Jakarta**
->
-> Your Gambir, Kota Administrasi Jakarta Pusat, Daerah Khusus Ibukota Jakarta hours (08:00–17:00) have ended.<br/>
-> Next: **Maghrib** at 18:04 WIB.
+<sub>The chats are drawn by <code>tools/make_readme_media.py</code>, which runs the bot's real code for a demo user and records every message and button it would send, with Kemenag's real times for 21 and 22 December 2026. Only the Telegram-style frame around them is redrawn.</sub>
 
 ## The big picture
 
@@ -462,7 +409,11 @@ transform/        dbt project: bronze, intermediate, silver, gold, seeds, tests
 deploy/           systemd unit, crontab, job and health-check scripts
 announcements/    release notes sent through the bot
 tests/            pytest
+tools/            make_readme_media.py, which draws the phones in this README
+docs/media/       those pictures
 ```
+
+To redraw the README pictures after changing a message (needs Google Chrome): `uv run --with playwright --with pillow python tools/make_readme_media.py`.
 
 ## License
 
