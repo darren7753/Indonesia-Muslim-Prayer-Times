@@ -436,16 +436,15 @@ def build_app(token: str) -> Application:
                                           check=ConnectionPool.check_connection)
     app.bot_data["dbt"] = DbtRefresher()
     app.bot_data["ensure_schedule"] = _ensure_schedule
-    app.add_handler(CommandHandler("start", cmd_start))
-    app.add_handler(CommandHandler("location", cmd_location))
-    app.add_handler(CommandHandler("schedule", rules_bot.cmd_schedule))
-    app.add_handler(CommandHandler("today", cmd_today))
-    app.add_handler(CommandHandler("tomorrow", cmd_tomorrow))
-    app.add_handler(CommandHandler("stop", cmd_stop))
-    app.add_handler(CommandHandler("help", cmd_help))
+    # New messages only. Edits have no update.message, and a live location sends
+    # one every time the user moves.
+    new = filters.UpdateType.MESSAGE
+    for name, handler in (("start", cmd_start), ("location", cmd_location), ("schedule", rules_bot.cmd_schedule),
+                          ("today", cmd_today), ("tomorrow", cmd_tomorrow), ("stop", cmd_stop), ("help", cmd_help)):
+        app.add_handler(CommandHandler(name, handler, filters=new))
     app.add_handler(CallbackQueryHandler(on_callback))
-    app.add_handler(MessageHandler(filters.LOCATION, on_location))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, rules_bot.on_text))
+    app.add_handler(MessageHandler(new & filters.LOCATION, on_location))
+    app.add_handler(MessageHandler(new & filters.TEXT & ~filters.COMMAND, rules_bot.on_text))
     app.add_error_handler(on_error)
     return app
 

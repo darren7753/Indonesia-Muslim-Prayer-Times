@@ -1,6 +1,15 @@
-from datetime import date
+from datetime import UTC, date, datetime
+from types import SimpleNamespace
 
-from prayer_reminder.bot import PAGE_SIZE, build_picker, months_to_backfill
+import pytest
+from telegram import Chat, Location, Message, MessageEntity, Update
+
+from prayer_reminder.bot import (
+    PAGE_SIZE,
+    build_app,
+    build_picker,
+    months_to_backfill,
+)
 
 
 def _callbacks(markup):
@@ -46,3 +55,20 @@ def test_months_to_backfill():
     assert months_to_backfill(date(2026, 12, 12)) == ["2026-12"]
     assert months_to_backfill(date(2026, 12, 25)) == ["2026-12", "2027-01"]
     assert months_to_backfill(date(2026, 6, 30)) == ["2026-06", "2026-07"]
+
+
+LIVE = {"location": Location(106.8, -6.1, live_period=3600)}
+COMMAND = {"text": "/today", "entities": [MessageEntity("bot_command", 0, 6)]}
+
+
+@pytest.mark.parametrize("content", [LIVE, COMMAND, {"text": "08:00-17:00"}])
+def test_only_new_messages_are_handled_not_edits(monkeypatch, content):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    message = Message(1, datetime.now(UTC), Chat(1, "private"), **content)
+    message.set_bot(SimpleNamespace(username="demo_bot"))
+    handlers = build_app("1:demo").handlers[0]
+
+    def handled(update):
+        return [h for h in handlers if h.check_update(update) not in (None, False)]
+    assert len(handled(Update(1, message=message))) == 1
+    assert handled(Update(2, edited_message=message)) == []
