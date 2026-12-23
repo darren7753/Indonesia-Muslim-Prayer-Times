@@ -60,9 +60,11 @@ test("clock positions and texts", () => {
 
 test("the ring brings out the half of the day that is on now", () => {
   const shown = (time) => daySchedule(place(1), wib(time)).times.filter((t) => !t.other).map((t) => t.name);
-  const morning = ["Imsak", "Subuh", "Sunrise", "Duha", "Dzuhur"], evening = ["Dzuhur", "Ashar", "Maghrib", "Isya"];
+  const morning = ["Imsak", "Subuh", "Sunrise", "Duha"], evening = ["Dzuhur", "Ashar", "Maghrib", "Isya"];
   assert.deepEqual(shown("05:00:00"), morning);
-  assert.deepEqual(shown("11:54:59"), morning);
+  assert.deepEqual(shown("06:02:59"), morning);
+  assert.deepEqual(shown("06:03:00"), [...morning, "Dzuhur"]); // it is next
+  assert.deepEqual(shown("11:54:59"), [...morning, "Dzuhur"]);
   assert.deepEqual(shown("11:55:00"), evening);
   assert.deepEqual(shown("20:30:00"), morning); // tomorrow's
 });

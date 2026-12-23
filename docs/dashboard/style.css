@@ -44,9 +44,11 @@ svg { display: block; width: 100%; margin: 8px 0 4px; }
 .hand { stroke: var(--text); stroke-width: 4.5; stroke-linecap: round; }
 .target { fill: var(--accent); stroke: var(--card); stroke-width: 2; }
 .dots circle { fill: var(--card); stroke: var(--text); stroke-width: 1.5; }
+.dots .later:not(.other) { fill: var(--text); stroke: var(--card); }
 .dots .past { fill: var(--past); stroke: var(--card); }
 .labels text { font-size: 12.5px; fill: var(--hint); }
 .labels .at { font-size: 14px; font-weight: 700; fill: var(--text); }
+.labels .later:not(.other) text { fill: var(--text); }
 .labels .past .at { font-weight: 400; fill: var(--hint); }
 .labels .next text { fill: var(--accent); }
 .count text { fill: var(--text); }
