@@ -31,9 +31,11 @@ from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
+    MenuButtonWebApp,
     ReplyKeyboardMarkup,
     ReplyKeyboardRemove,
     Update,
+    WebAppInfo,
 )
 from telegram.constants import ParseMode
 from telegram.ext import (
@@ -56,6 +58,10 @@ log = logging.getLogger("prayer_reminder.bot")
 
 PAGE_SIZE = 30  # buttons per page; the largest regency has 51 districts
 COLUMNS = 2
+
+# Telegram Mini App: the page is in docs/dashboard, its data comes from
+# supabase/functions/prayer-dashboard.
+DASHBOARD_URL = "https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/dashboard/"
 
 
 # ---------------- pure helpers (unit-tested) ----------------
@@ -412,6 +418,7 @@ async def _post_init(app: Application) -> None:
         BotCommand("stop", "Stop reminders"),
         BotCommand("help", "Help"),
     ])
+    await app.bot.set_chat_menu_button(menu_button=MenuButtonWebApp("Dashboard", WebAppInfo(DASHBOARD_URL)))
     await app.bot.set_my_short_description("Prayer-time reminders for any district in Indonesia (Kemenag schedule).")
     # Run the sender at the start of every minute (reminders are on whole minutes).
     now = datetime.now()

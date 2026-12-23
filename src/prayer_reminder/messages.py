@@ -18,6 +18,7 @@ HELP = (
     "schedule from Indonesia's Ministry of Religious Affairs (Kemenag).\n\n"
     f"• {REMINDER_LEAD_MINUTES} minutes before each time, and again when it starts\n"
     f"• Tomorrow's schedule every night at {NIGHTLY_SCHEDULE_HOUR}:00\n\n"
+    "Tap Dashboard, next to the message box, for a live clock and countdown.\n\n"
     "/location – choose or change your home district\n"
     "/schedule – use other districts on certain days and times\n"
     "/today – today's schedule\n"

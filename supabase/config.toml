@@ -1,0 +1,4 @@
+# The page is opened by Telegram, not by a Supabase login: the function checks
+# Telegram's signature itself.
+[functions.prayer-dashboard]
+verify_jwt = false
