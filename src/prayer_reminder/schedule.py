@@ -1,6 +1,6 @@
 """Which district applies to which prayer time. Pure functions, unit-tested.
 
-A chat has a home district plus optional rules ("Gambir, Mon-Fri,
+A chat has a home district plus optional rules ("Serpong, Mon-Fri,
 08:00-17:00"). A rule applies to a prayer when that prayer's local time in the
 rule's district falls inside the window; otherwise the home district is used.
 So every prayer resolves to exactly one district.

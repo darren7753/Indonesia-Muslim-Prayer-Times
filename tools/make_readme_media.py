@@ -37,7 +37,7 @@ CHAT = 1
 WIB = ZoneInfo("Asia/Jakarta")
 TODAY = date(2026, 12, 21)  # a Monday
 JAKARTA = "Daerah Khusus Ibukota Jakarta"
-HOME, OFFICE = 317206, 317101
+HOME, OFFICE = 317206, 367401
 REGIONS = {
     None: [(11, "Aceh"), (51, "Bali"), (36, "Banten"), (17, "Bengkulu"), (34, "Daerah Istimewa Yogyakarta"),
            (31, JAKARTA), (75, "Gorontalo"), (15, "Jambi"), (32, "Jawa Barat"), (33, "Jawa Tengah"),
@@ -52,18 +52,21 @@ REGIONS = {
     31: [(3101, "Kabupaten Administrasi Kepulauan Seribu"), (3173, "Kota Administrasi Jakarta Barat"),
          (3171, "Kota Administrasi Jakarta Pusat"), (3174, "Kota Administrasi Jakarta Selatan"),
          (3175, "Kota Administrasi Jakarta Timur"), (3172, "Kota Administrasi Jakarta Utara")],
-    3171: [(317105, "Cempaka Putih"), (317101, "Gambir"), (317108, "Johar Baru"), (317103, "Kemayoran"),
-           (317106, "Menteng"), (317102, "Sawah Besar"), (317104, "Senen"), (317107, "Tanah Abang")],
     3172: [(317204, "Cilincing"), (317206, "Kelapa Gading"), (317203, "Koja"), (317205, "Pademangan"),
            (317201, "Penjaringan"), (317202, "Tanjung Priok")],
+    36: [(3602, "Kabupaten Lebak"), (3601, "Kabupaten Pandeglang"), (3604, "Kabupaten Serang"),
+         (3603, "Kabupaten Tangerang"), (3672, "Kota Cilegon"), (3673, "Kota Serang"), (3671, "Kota Tangerang"),
+         (3674, "Kota Tangerang Selatan")],
+    3674: [(367404, "Ciputat"), (367405, "Ciputat Timur"), (367406, "Pamulang"), (367403, "Pondok Aren"),
+           (367401, "Serpong"), (367402, "Serpong Utara"), (367407, "Setu")],
 }
 NAMES = {wid: name for items in REGIONS.values() for wid, name in items}
 WAKTU = ("Imsak", "Subuh", "Terbit", "Duha", "Dzuhur", "Ashar", "Maghrib", "Isya")
 TIMES = {
     (HOME, 21): "04:03 04:13 05:33 06:02 11:54 15:20 18:08 19:24",
     (HOME, 22): "04:03 04:13 05:33 06:02 11:54 15:21 18:09 19:24",
-    (OFFICE, 21): "04:03 04:13 05:33 06:02 11:54 15:21 18:08 19:24",
-    (OFFICE, 22): "04:04 04:14 05:33 06:02 11:55 15:21 18:09 19:25",
+    (OFFICE, 21): "04:03 04:13 05:33 06:02 11:55 15:21 18:09 19:25",
+    (OFFICE, 22): "04:04 04:14 05:34 06:03 11:55 15:22 18:10 19:25",
 }
 OFFICE_RULE = Rule(OFFICE, (1, 2, 3, 4, 5), time(8), time(17), id=1)
 
@@ -179,8 +182,8 @@ class Demo:
         self.frame(ms)
 
     async def tap(self, label, ms=1500):
-        data = next(d for row in self.chat[-1]["rows"] for t, d in row if label in t)
-        self.frame(600, tapped=label)
+        text, data = next(b for row in self.chat[-1]["rows"] for b in row if label in b[0])
+        self.frame(600, tapped=text)
         await bot.on_callback(self.update(data), self.ctx)
         self.frame(ms)
 
@@ -217,7 +220,7 @@ async def day(start: tuple[int, int], end: tuple[int, int], only=None) -> list[d
 async def scenes() -> dict[str, list[dict]]:
     found = {
         "reminders": await day((4, 13), (6, 2), only=("04:13", "05:03", "05:33", "06:02")),
-        "locations": await day((8, 0), (17, 0), only=("08:00", "11:24", "11:54", "17:00")),
+        "locations": await day((8, 0), (17, 0), only=("08:00", "11:25", "11:55", "17:00")),
         "tomorrow": await day((21, 0), (21, 0)),
     }
 
@@ -232,7 +235,7 @@ async def scenes() -> dict[str, list[dict]]:
     at(9, 45)
     demo = Demo(HOME, [])
     await demo.command("/schedule", rules_bot.cmd_schedule)
-    for label in ("Add a location", "DKI Jakarta", "Jakarta Pusat", "Gambir", "Weekdays", "Next"):
+    for label in ("Add a location", "Banten", "Tangerang Selatan", "Serpong", "Weekdays", "Next"):
         await demo.tap(label)
     await demo.tap("Office hours", 5000)
     found["add-location"] = demo.frames
@@ -317,7 +320,7 @@ def draw(frame: dict) -> str:
             continue
         tapped = frame["tapped"] if i == len(frame["chat"]) - 1 else None
         rows = "".join('<div class="kr">' + "".join(
-            f'<div class="btn{" tap" if tapped and tapped in text else ""}">{html.escape(text)}</div>'
+            f'<div class="btn{" tap" if tapped == text else ""}">{html.escape(text)}</div>'
             for text, _ in row) + "</div>" for row in m["rows"])
         parts.append(f'<div class="group{" kb" if rows else ""}">{bubble}{rows}</div>')
     return f"""<!doctype html><meta charset="utf-8"><style>{CSS}</style>
@@ -326,7 +329,7 @@ def draw(frame: dict) -> str:
 <div class="head"><div class="back">{BACK}Chats</div><div class="who"><b>{BOT_NAME}</b><span>bot</span></div>
 <div class="side"><div class="ava">DT</div></div></div>
 <div class="chat">{"".join(parts)}</div>
-<div class="bar"><div class="menu">☰ Menu</div><div class="field">Message</div><div class="mic">{MIC}</div></div>
+<div class="bar"><div class="menu">Dashboard</div><div class="field">Message</div><div class="mic">{MIC}</div></div>
 <div class="home"></div></div></div>"""
 
 

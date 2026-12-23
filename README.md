@@ -10,20 +10,21 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 - **More than one location:** keep a home district and add others for certain days and hours with `/schedule` (e.g. the office, Mon–Fri 08:00–17:00).
 - **Reminders:** for each of the 8 daily times (Imsak, Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya), one message 30 minutes before, and one when it starts.
 - **Tomorrow's schedule** every night at 21:00, in your home district's time zone (WIB, WITA or WIT).
+- **Dashboard:** a live clock inside Telegram, with a countdown to the next prayer time for each of your locations.
 - **Commands:** `/location`, `/schedule`, `/today`, `/tomorrow`, `/stop`, `/help`.
 - **Always up to date:** the schedule is fetched monthly as a backup and again the day before. If Kemenag changes a time, the newer one wins and the change is logged.
 
 ## What the messages look like
 
-An example user lives in Kelapa Gading and works in Gambir, Mon–Fri 08:00–17:00.
+An example user lives in Kelapa Gading (Jakarta) and works in Serpong (South Tangerang), Mon–Fri 08:00–17:00.
 
 **What the bot sends on its own:**
 
 <table>
 <tr>
 <td width="33%" align="center"><img src="docs/media/telegram-reminders.webp" alt="Telegram: It's time for Subuh prayer, Sunrise in 30 minutes, Sunrise, and Duha time has started, each with the full location"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-locations.webp" alt="Telegram: at 08:00 the location changes to Gambir, the Dzuhur reminders follow Gambir, and at 17:00 it goes back to the home district, Kelapa Gading"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-tomorrow.webp" alt="Telegram: Tomorrow's schedule at 21:00, with all 8 times for Kelapa Gading and for Gambir"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-locations.webp" alt="Telegram: at 08:00 the location changes to Serpong, the Dzuhur reminders follow Serpong, and at 17:00 it goes back to the home district, Kelapa Gading"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-tomorrow.webp" alt="Telegram: Tomorrow's schedule at 21:00, with all 8 times for Kelapa Gading and for Serpong"></td>
 </tr>
 <tr>
 <td align="center"><b>Reminders</b><br><sub>30 minutes before each time, and again when it starts</sub></td>
@@ -37,7 +38,7 @@ An example user lives in Kelapa Gading and works in Gambir, Mon–Fri 08:00–17
 <table>
 <tr>
 <td width="33%" align="center"><img src="docs/media/telegram-choose-district.webp" alt="Telegram: /location, then DKI Jakarta, Jakarta Utara and Kelapa Gading; the bot saves the home district and shows today's schedule"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-add-location.webp" alt="Telegram: /schedule, Add a location, then Gambir, Weekdays and Office hours; the bot saves the second location"></td>
+<td width="33%" align="center"><img src="docs/media/telegram-add-location.webp" alt="Telegram: /schedule, Add a location, then Serpong, Weekdays and Office hours; the bot saves the second location"></td>
 <td width="33%" align="center"><img src="docs/media/telegram-today.webp" alt="Telegram: /today, answered with today's 8 times for Kelapa Gading"></td>
 </tr>
 <tr>
@@ -48,6 +49,46 @@ An example user lives in Kelapa Gading and works in Gambir, Mon–Fri 08:00–17
 </table>
 
 <sub>The chats are drawn by <code>tools/make_readme_media.py</code>, which runs the bot's real code for a demo user and records every message and button it would send, with Kemenag's real times for 21 and 22 December 2026. Only the Telegram-style frame around them is redrawn.</sub>
+
+## The dashboard
+
+The **Dashboard** button next to the message box opens a page inside Telegram ([Mini App](https://core.telegram.org/bots/webapps)). A full day for the same user, in about half a minute:
+
+<table>
+<tr>
+<td width="38%" align="center"><img src="docs/media/dashboard-day.webp" alt="The dashboard through a full Monday: a 12-hour ring with the prayer times and a countdown; the tab switches from Kelapa Gading to Serpong at 08:00 and back at 17:00"></td>
+<td>
+
+- **Clock:** a normal 12-hour clock with a dot for every prayer time. The blue dot is the next one.
+- **Gold:** the time left until the next prayer time. It shrinks as the time comes closer.
+- **Faded times:** 06:00 and 18:00 share a spot on a 12-hour clock, so only the current half of the day stands out: Imsak to Dzuhur, then Dzuhur to Isya. After Isya it shows tomorrow.
+- **Several locations:** one tab each. It opens on the location that applies now, and switches by itself when another one's hours start or end.
+- **Theme:** follows the user's Telegram theme.
+
+</td>
+</tr>
+</table>
+
+Each user sees only their own locations. Telegram signs the user's ID when the page opens, and a Supabase Edge Function checks that signature before it reads anything:
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant P as Page (GitHub Pages)
+    participant F as Edge Function
+    participant DB as Supabase Postgres
+
+    U->>P: Tap Dashboard in Telegram
+    P->>F: Data signed by Telegram
+    F->>F: Check the signature with the bot token
+    F->>DB: Read this user's locations, rules and 3 days of times
+    F-->>P: JSON
+    P->>P: Work out the active location and count down, every second
+```
+
+The page uses the server's clock, so a phone with the wrong time still counts down correctly, and it reloads the data every 10 minutes to pick up changes made in the bot.
+
+<sub>The animation is recorded by <code>tools/make_dashboard_media.py</code> from the real page, with Kemenag's real times and a clock that slows down around every change.</sub>
 
 ## The big picture
 
@@ -75,11 +116,14 @@ flowchart LR
     RAW -- "dbt build" --> GOLD
     BOT -- "reads the schedule" --> GOLD
     BOT -- "writes" --> APP
+    U -- "Dashboard button" --> DASH["Dashboard<br/>GitHub Pages + Edge Function"]
+    DASH -- "reads" --> GOLD
+    DASH -- "reads" --> APP
 
     classDef app fill:#fff4e0,stroke:#e08a00,color:#222
     classDef data fill:#e6f0ff,stroke:#0060af,color:#222
     classDef ext fill:#f1f1f1,stroke:#777,color:#222
-    class U,BOT,CRON app
+    class U,BOT,CRON,DASH app
     class RAW,GOLD,APP data
     class KEM,TG ext
 ```
@@ -190,6 +234,7 @@ Because `jadwal_at` is an exact timestamp in the district's own time zone, it co
 - **dbt unit tests** with made-up data: the daily value wins, monthly fills the gaps, the newest fetch wins, and only real changes are logged.
 - **dbt data tests:** unique and valid region IDs, every district under a valid parent, every day has all 8 times in ascending order, and the gold contracts match. Failing rows are stored in `dbt_test__audit`.
 - **Source freshness:** a warning if the schedule tables stop being updated.
+- **node:test** for the dashboard's clock: the active location, what has passed and what is next, and the change to tomorrow.
 - **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit, the message wording, and which district applies to each prayer (windows past midnight, overlaps, time zones).
 
 ## Telegram bot
@@ -345,6 +390,18 @@ timedatectl set-timezone Asia/Jakarta
 
 To update: `su - prayer -c 'cd app && git pull && ~/.local/bin/uv sync --no-group dev && ~/.local/bin/uv run --no-sync --env-file .env prayer-reminder init-db' && systemctl restart prayer-bot`
 
+### Dashboard
+
+GitHub Pages serves `docs/` from the `main` branch, so a push updates the page. The function is deployed with the Supabase CLI:
+
+```bash
+npx supabase login
+npx supabase secrets set PRAYER_BOT_TOKEN=<bot token> --project-ref <project ref>
+npx supabase functions deploy prayer-dashboard --use-api --project-ref <project ref>
+```
+
+A fork also needs its own addresses: `API` in `docs/dashboard/app.js`, `ORIGIN` in the function, and `DASHBOARD_URL` in `bot.py`.
+
 ### Announcing an update
 
 Write the note as plain text in `announcements/`, preview it, then send it:
@@ -366,6 +423,7 @@ uv run --env-file .env prayer-reminder load-regions
 uv run --env-file .env dbt deps && uv run --env-file .env dbt build
 uv run --env-file .env prayer-reminder bot
 uv run pytest
+node --test tests/
 ```
 
 | Command | What it does |
@@ -388,8 +446,9 @@ Add `--dry-run --wilayah <id>` to call the API without a database. Every command
 | Database | Supabase Postgres, psycopg 3, psycopg_pool |
 | Transformations | dbt-core, dbt-postgres, dbt_utils |
 | Bot | python-telegram-bot (JobQueue for the sender) |
-| Hosting | Ubuntu VPS, systemd, cron |
-| Tests | dbt unit and data tests, pytest, ruff |
+| Dashboard | Telegram Mini App in plain JavaScript and SVG, Supabase Edge Function (Deno) |
+| Hosting | Ubuntu VPS, systemd, cron, GitHub Pages |
+| Tests | dbt unit and data tests, pytest, node:test, ruff |
 
 ## Project layout
 
@@ -406,14 +465,16 @@ src/prayer_reminder/
   messages.py     every message the bot sends
   sql/            schema migrations for raw, app and ops
 transform/        dbt project: bronze, intermediate, silver, gold, seeds, tests
+docs/dashboard/   the dashboard page (GitHub Pages)
+supabase/         the Edge Function that returns a user's times
 deploy/           systemd unit, crontab, job and health-check scripts
 announcements/    release notes sent through the bot
-tests/            pytest
-tools/            make_readme_media.py, which draws the phones in this README
+tests/            pytest and node:test
+tools/            scripts that draw the phones and record the animation in this README
 docs/media/       those pictures
 ```
 
-To redraw the README pictures after changing a message (needs Google Chrome): `uv run --with playwright --with pillow python tools/make_readme_media.py`.
+To redraw the README pictures after changing a message (needs Google Chrome): `uv run --with playwright --with pillow python tools/make_readme_media.py`. For the dashboard, run `tools/make_dashboard_media.py` the same way.
 
 ## License
 
