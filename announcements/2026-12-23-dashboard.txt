@@ -1,0 +1,11 @@
+📣 New: your prayer times dashboard
+
+Tap Dashboard, next to the message box, to open a live clock with:
+• a countdown to the next prayer time
+• all 8 times for your location
+
+If you added other locations with /schedule, each one has its own tab. The dashboard opens on the one that applies now and switches by itself when your location changes.
+
+The Dashboard button replaces the Menu button. To see all commands, type / in the message box.
+
+If you still see Menu, close this chat and open it again.
