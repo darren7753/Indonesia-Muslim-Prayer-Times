@@ -478,4 +478,4 @@ To redraw the README pictures after changing a message (needs Google Chrome): `u
 
 ## License
 
-[MIT](LICENSE). Prayer schedules © Kemenag RI.
+The code is released under the [MIT License](LICENSE), © Mathew Darren Kusuma. It covers the code only, not the prayer schedules (© Kemenag RI), which belong to their owners and keep their own terms.
