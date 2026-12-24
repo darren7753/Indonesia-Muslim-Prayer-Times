@@ -162,7 +162,7 @@ async def story() -> tuple[list[dict], float, list[float], float]:
     Clock.current = SUNDAY + timedelta(hours=20, minutes=48)
     s.roll(0)
     s.say("Never miss a prayer time", "A Telegram bot for all of Indonesia")
-    s.t += 1700
+    s.t += 1400
     s.emit("press", what="start")
     s.t += 550
     s.emit("started")
@@ -171,12 +171,12 @@ async def story() -> tuple[list[dict], float, list[float], float]:
     s.t += 450
     await bot.cmd_start(s.update(), s.ctx)
     s.say("Choose your district", "Any of the 7,284 in Indonesia")
-    await s.tap("DKI Jakarta", 1300)
+    await s.tap("DKI Jakarta", 1180)
     await s.tap("Jakarta Utara", 750)
     await s.tap("Kelapa Gading", 750)
     s.emit("keyboard", text="")
     s.say("Done. You’re all set", "Official prayer times from Kemenag")
-    s.t += 2600
+    s.t += 2000
 
     Clock.current += timedelta(minutes=2)
     s.roll(300)
@@ -189,20 +189,21 @@ async def story() -> tuple[list[dict], float, list[float], float]:
     s.add("/schedule", who="out")
     s.t += 350
     await rules_bot.cmd_schedule(s.update(), s.ctx)
-    await s.tap("Add a location", 1000)
+    await s.tap("Add a location", 800)
+    for label in ("Banten", "Tangerang Selatan", "Serpong"):
+        await s.tap(label, 480)
+    s.say("Every week, or just once", "Your office, a sleepover or a vacation")
+    await s.tap("Recurring", 1500)
     for label in (
-        "Banten",
-        "Tangerang Selatan",
-        "Serpong",
         "Weekdays",
         "Next",
         "Office hours",
     ):
         await s.tap(label, 480)
-    s.t += 1900
+    s.t += 1400
 
     s.say("Every night at 21:00", "Tomorrow’s times for each of your places")
-    await s.until(0, 21, 0, 2700)
+    await s.until(0, 21, 0, 2400)
     s.say("30 minutes before each time", clock=True)
     await s.until(1, 3, 33, 1500)
     await s.until(1, 3, 43, 1000)

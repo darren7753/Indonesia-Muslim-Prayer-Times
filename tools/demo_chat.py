@@ -80,7 +80,7 @@ class Demo:
             "pool": pool, "sender_pool": pool, "sender_data": sender.SenderData(), "ensure_schedule": bot._ensure_schedule})
         stubs = {
             "active_subscriptions": lambda _c: [(CHAT, self.home)],
-            "list_rules": lambda _c, _chat: list(self.rules),
+            "list_rules": lambda _c, _chat, ended_days=0: list(self.rules),
             "get_subscription": lambda _c, _chat: (self.home, True) if self.home else None,
             "get_region": self.region,
             "get_regions": lambda c, wids: {w: self.region(c, w) for w in wids},

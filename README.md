@@ -5,14 +5,14 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 <h3 align="center"><a href="https://t.me/darrens_prayer_times_bot">Open @darrens_prayer_times_bot in Telegram</a></h3>
 
 <p align="center">
-<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo-512ae3.webp" width="640" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
+<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo-a344c1.webp" width="640" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong as a recurring location for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
 <sub>▶ Click the video to watch it with music</sub>
 </p>
 
 ## What it does
 
 - **Pick your district:** with buttons (province → regency/city → district), or share your location and the bot finds the nearest district.
-- **More than one location:** keep a home district and add others for certain days and hours with `/schedule` (e.g. the office, Mon–Fri 08:00–17:00).
+- **More than one location:** keep a home district and add others with `/schedule`: recurring (e.g. the office, Mon–Fri 08:00–17:00) or one-time (e.g. a sleepover or a vacation), which ends by itself.
 - **Reminders:** for each of the 8 daily times (Imsak, Subuh, Sunrise, Duha, Dzuhur, Ashar, Maghrib, Isya), one message 30 minutes before, and one when it starts.
 - **Tomorrow's schedule** every night at 21:00, in your home district's time zone (WIB, WITA or WIT).
 - **Dashboard:** a live clock inside Telegram, with a countdown to the next prayer time for each of your locations.
@@ -197,7 +197,7 @@ The schedule tables hold the past 30 days and everything ahead (`keep_days` in `
 - **dbt data tests:** unique and valid region IDs, every district under a valid parent, every day has all 8 times in ascending order, and the gold contracts match. Failing rows are stored in `dbt_test__audit`.
 - **Source freshness:** a warning if the schedule tables stop being updated.
 - **node:test** for the dashboard's clock: the active location, what has passed and what is next, and the change to tomorrow.
-- **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit, the message wording, and which district applies to each prayer (windows past midnight, overlaps, time zones).
+- **pytest** for the bot: the region picker, paging, Telegram's 64-byte button limit, the message wording, and which district applies to each prayer (windows past midnight, one-time locations, overlaps, time zones).
 
 ## Telegram bot
 
@@ -234,15 +234,35 @@ Every change is logged to `app.subscription_events` (`subscribe`, `change_region
 
 ### Locations by day and time
 
-`/schedule` adds a district with a set of weekdays and a time window, all with buttons (or a typed range such as `08:00-17:00`). For each prayer the bot picks exactly one district:
+`/schedule` adds a district, all with buttons (or a typed time). It is one of two kinds:
 
-- A rule applies when that prayer's local time **in the rule's district** falls inside its window. The start is included, the end is not.
-- Otherwise the **home district** is used, and the bot says so.
-- Rules of one user can't overlap. A window may run past midnight, and belongs to the day it starts.
+- **Recurring:** a set of weekdays and a time window, every week (Mon–Fri 08:00–17:00).
+- **One-time:** from one day and time until another (Sat 26 Dec 18:00 – Sun 27 Dec 10:00). It ends by itself.
+
+For each prayer the bot picks exactly one district:
+
+```mermaid
+flowchart LR
+    P["A prayer time"] --> O{"Inside a one-time<br/>location?"}
+    O -- "yes" --> OT["Use that district"]
+    O -- "no" --> R{"Inside a recurring<br/>window?"}
+    R -- "yes" --> RT["Use that district"]
+    R -- "no" --> H["Use the home district"]
+
+    classDef step fill:#fff4e0,stroke:#e08a00,color:#222
+    classDef done fill:#e3f6e8,stroke:#2e9d4f,color:#222
+    class P,O,R step
+    class OT,RT,H done
+```
+
+- The prayer's local time **in the rule's district** counts. The start is included, the end is not.
+- Two locations of the same kind can't overlap, but a one-time location may overlap recurring ones, because it comes first.
+- A recurring window may run past midnight, and belongs to the day it starts.
+- `/today`, `/tomorrow` and the 21:00 message leave out a location that a one-time one replaces for the whole day, home included.
 
 The bot sends a message when the district changes. Two windows back to back give one message, and changes between 21:00 and 05:00 arrive without a sound.
 
-Rules are stored in `app.schedule_rules`. Removing one only sets `removed_at`, so the history is kept.
+Both kinds are stored in `app.schedule_rules`. Removing one only sets `removed_at`, and a one-time location that has ended stays there too, so the history is kept.
 
 ### Sending reminders
 
