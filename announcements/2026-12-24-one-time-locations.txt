@@ -1,0 +1,11 @@
+📣 New: one-time locations
+
+Sleeping over somewhere, or going on vacation? You can now use another district just once.
+
+How it works:
+• Send /schedule, tap Add a location and pick the district.
+• Choose One-time, then pick when it starts and ends.
+• All prayer times in that period follow that district, even if you have a recurring location then.
+• When it ends, everything goes back to normal by itself.
+
+Locations you already added stay as they are. They are now called recurring, because they repeat every week.
