@@ -1,5 +1,5 @@
 // Time logic for the dashboard. Pure functions, tested in tests/dashboard.test.mjs.
-// Which location applies must match Rule.covers_at in src/prayer_reminder/schedule.py.
+// Which location applies must match _rule_at in src/prayer_reminder/schedule.py.
 
 const DAY = 24 * 60;
 const WEEK = 7 * DAY;
@@ -26,16 +26,17 @@ export function covers(rule, weekday, minute) {
   return rule.days.some((d) => (at - ((d - 1) * DAY + start) + WEEK) % WEEK < length);
 }
 
-/** Id of the place that applies right now: the first matching rule, else home. */
+/** Id of the place that applies right now: a one-time rule, else a recurring one, else home. */
 export function activePlace(data, nowMs) {
-  for (const rule of [...data.rules].sort((a, b) => a.id - b.id)) {
-    const { weekday, seconds } = localTime(nowMs, data.places.find((p) => p.id === rule.place));
-    if (covers(rule, weekday, Math.floor(seconds / 60))) return rule.place;
+  for (const rule of [...data.rules].sort((a, b) => !!b.from - !!a.from || a.id - b.id)) {
+    const { date, weekday, seconds } = localTime(nowMs, data.places.find((p) => p.id === rule.place));
+    const now = `${date} ${hms(seconds).slice(0, 5)}`;
+    if (rule.from ? rule.from <= now && now < rule.until : covers(rule, weekday, Math.floor(seconds / 60))) return rule.place;
   }
   return data.home;
 }
 
-const addDay = (date) => new Date(Date.parse(date) + 86_400_000).toISOString().slice(0, 10);
+const addDay = (date, n = 1) => new Date(Date.parse(date) + n * 86_400_000).toISOString().slice(0, 10);
 
 /** What to show for a place: the day's times, the next one, and the seconds left.
  *  After the last time of the day it moves on to tomorrow. Null when there is no data. */
@@ -75,8 +76,22 @@ export function hms(seconds) {
 }
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-export function ruleText({ days, start, end }) {
+/** "Sat 26 Dec 18:00 – Sun 27 Dec 10:00". An end at midnight is shown as 24:00 of the day before. */
+function stayText(from, until) {
+  const day = (date) => {
+    const d = new Date(date);
+    return `${DAYS[(d.getUTCDay() + 6) % 7]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+  };
+  const [first, start] = from.split(" ");
+  let [last, end] = until.split(" ");
+  if (end === "00:00") [last, end] = [addDay(last, -1), "24:00"];
+  return `${day(first)} ${start} – ${first === last ? "" : `${day(last)} `}${end}`;
+}
+
+export function ruleText({ days, start, end, from, until }) {
+  if (from) return `One-time: ${stayText(from, until)}`;
   const d = [...days].sort((a, b) => a - b);
   const run = d.length > 2 && d.at(-1) - d[0] === d.length - 1;
   const when = d.length === 7 ? "Every day" : run ? `${DAYS[d[0] - 1]}–${DAYS[d.at(-1) - 1]}` : d.map((x) => DAYS[x - 1]).join(", ");

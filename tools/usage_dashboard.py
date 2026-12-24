@@ -36,7 +36,8 @@ QUERIES = {
                count(*) filter (where s.is_active and s.created_at > now() - interval '7 days') as new_7d,
                count(*) filter (where s.is_active and exists (
                    select 1 from app.schedule_rules r
-                   where r.chat_id = s.chat_id and r.removed_at is null)) as with_rules
+                   where r.chat_id = s.chat_id and r.removed_at is null
+                     and (r.ends_at is null or r.ends_at > now() at time zone 'Asia/Jakarta'))) as with_rules
         from app.subscriptions s""",
     # The delay leaves out announcements, which are sent by hand.
     "sending": """

@@ -1,15 +1,16 @@
 """Which district applies to which prayer time. Pure functions, unit-tested.
 
-A chat has a home district plus optional rules ("Serpong, Mon-Fri,
-08:00-17:00"). A rule applies to a prayer when that prayer's local time in the
-rule's district falls inside the window; otherwise the home district is used.
-So every prayer resolves to exactly one district.
+A chat has a home district plus optional rules: recurring ("Serpong, Mon-Fri,
+08:00-17:00") or one-time ("Bogor, 26 Dec 18:00 to 27 Dec 10:00"). A rule applies
+to a prayer when that prayer's local time in the rule's district falls inside the
+window. One-time rules come first, then recurring ones, then the home district,
+so every prayer resolves to exactly one district.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -46,21 +47,72 @@ class Rule:
         local = at.astimezone(ZoneInfo(timezone))
         return self._covers((local.isoweekday() - 1) * DAY + _minute(local.time()))
 
-    def applies_on(self, d: date) -> bool:
-        midnight = (d.isoweekday() - 1) * DAY
-        return not self.minutes().isdisjoint(range(midnight, midnight + DAY))
-
     def covers(self, d: date, jam: str) -> bool:
         return self._covers((d.isoweekday() - 1) * DAY + _minute(time.fromisoformat(jam)))
+
+    def minutes_on(self, d: date) -> set[int]:
+        midnight = (d.isoweekday() - 1) * DAY
+        return {m - midnight for m in self.minutes() if midnight <= m < midnight + DAY}
+
+
+@dataclass(frozen=True)
+class OneTime:
+    """One stay, from `start` until `end` (not included), both in the local time
+    of the district and without a time zone. Comes before every Rule."""
+
+    wilayah_id: int
+    start: datetime
+    end: datetime
+    id: int = 0
+    created_at: datetime | None = field(default=None, compare=False)
+
+    def covers_at(self, at: datetime, timezone: str) -> bool:
+        return self.start <= at.astimezone(ZoneInfo(timezone)).replace(tzinfo=None) < self.end
+
+    def covers(self, d: date, jam: str) -> bool:
+        return self.start <= datetime.combine(d, time.fromisoformat(jam)) < self.end
+
+    def minutes_on(self, d: date) -> set[int]:
+        midnight = datetime.combine(d, time(0))
+        first, last = ((t - midnight) // timedelta(minutes=1) for t in (self.start, self.end))
+        return set(range(max(first, 0), min(last, DAY)))
+
+
+AnyRule = Rule | OneTime
+
+
+def by_priority(rules: Iterable[AnyRule]) -> list[AnyRule]:
+    return sorted(rules, key=lambda r: (isinstance(r, Rule), r.id))
 
 
 def _minute(t: time) -> int:
     return t.hour * 60 + t.minute
 
 
-def overlapping(new: Rule, rules: list[Rule]) -> Rule | None:
+def overlapping(new: AnyRule, rules: list[AnyRule]) -> AnyRule | None:
+    """The first rule of the same kind that `new` overlaps. A one-time rule may
+    overlap recurring ones, because it comes first."""
+    if isinstance(new, OneTime):
+        return next((r for r in rules if isinstance(r, OneTime) and new.start < r.end and r.start < new.end), None)
     covered = new.minutes()
-    return next((r for r in rules if covered & r.minutes()), None)
+    return next((r for r in rules if isinstance(r, Rule) and covered & r.minutes()), None)
+
+
+def parse_time(text: str) -> time | None:
+    """'18:30', '18.30', '18' -> time. '24:00' is not a time; see parse_end."""
+    m = re.fullmatch(r"\s*(\d{1,2})(?:[:.](\d\d))?\s*", text)
+    try:
+        return time(int(m[1]), int(m[2] or 0)) if m else None
+    except ValueError:
+        return None
+
+
+def parse_end(d: date, text: str) -> datetime | None:
+    """The end of a stay on day `d`; '24:00' is the end of that day."""
+    if re.fullmatch(r"\s*24(?:[:.]00)?\s*", text):
+        return datetime.combine(d + timedelta(days=1), time(0))
+    t = parse_time(text)
+    return datetime.combine(d, t) if t else None
 
 
 def parse_range(text: str) -> tuple[time, time] | None:
@@ -92,13 +144,34 @@ def window_text(start: time, end: time) -> str:
     return f"{start:%H:%M}–{end:%H:%M}"
 
 
-def plan_day(d: date, home: int, rules: list[Rule],
+def end_parts(end: datetime) -> tuple[date, str]:
+    """The day and time to show for the end of a stay: midnight belongs to the
+    day before, as 24:00."""
+    if end.time() == time(0):
+        return end.date() - timedelta(days=1), "24:00"
+    return end.date(), f"{end:%H:%M}"
+
+
+def short_day(d: date) -> str:
+    return f"{d:%a} {d.day} {d:%b}"
+
+
+def rule_text(rule: AnyRule) -> str:
+    """'Mon–Fri, 08:00–17:00' or 'One-time: Sat 26 Dec 18:00 – Sun 27 Dec 10:00'."""
+    if isinstance(rule, Rule):
+        return f"{days_text(rule.days)}, {window_text(rule.start, rule.end)}"
+    day, at = end_parts(rule.end)
+    until = at if day == rule.start.date() else f"{short_day(day)} {at}"
+    return f"One-time: {short_day(rule.start)} {rule.start:%H:%M} – {until}"
+
+
+def plan_day(d: date, home: int, rules: Iterable[AnyRule],
              times_for: Callable[[int, date], list[tuple[str, str]]]) -> list[tuple[str, str, int]]:
     """(waktu, HH:MM, wilayah_id) for each prayer of the day, in order."""
     plan = []
     for waktu, jam in times_for(home, d):
         chosen = (waktu, jam, home)
-        for rule in sorted(rules, key=lambda r: r.id):
+        for rule in by_priority(rules):
             there = dict(times_for(rule.wilayah_id, d)).get(waktu)
             if there and rule.covers(d, there):
                 chosen = (waktu, there, rule.wilayah_id)
@@ -121,11 +194,20 @@ def due_entries(d: date, plan: list[tuple[str, str, int]], timezones: dict[int, 
     return due
 
 
-def locations_for_day(d: date, home: int, rules: list[Rule]) -> list[tuple[int, list[Rule]]]:
-    """Home first, then every other district with a window on that day."""
-    found: dict[int, list[Rule]] = {home: []}
-    for rule in sorted(rules, key=lambda r: r.id):
-        if rule.wilayah_id != home and rule.applies_on(d):
+def locations_for_day(d: date, home: int, rules: Iterable[AnyRule]) -> list[tuple[int, list[AnyRule]]]:
+    """Home first, then every other district with a window on that day. What a
+    one-time rule replaces for the whole day, home too, is left out."""
+    free = set(range(DAY))
+    applied = []
+    for rule in by_priority(rules):
+        covered = rule.minutes_on(d) & free
+        if covered:
+            applied.append(rule)
+        if isinstance(rule, OneTime):
+            free -= covered
+    found: dict[int, list[AnyRule]] = {home: []} if free else {}
+    for rule in sorted(applied, key=lambda r: r.id):
+        if rule.wilayah_id != home or not free:
             found.setdefault(rule.wilayah_id, []).append(rule)
     return list(found.items())
 
@@ -134,22 +216,23 @@ def locations_for_day(d: date, home: int, rules: list[Rule]) -> list[tuple[int, 
 class LocationChange:
     at: datetime
     wilayah_id: int         # the district that applies from `at`
-    rule: Rule | None       # its rule; None = back to the home district
-    ended: Rule | None      # the rule that applied just before
+    rule: AnyRule | None    # its rule; None = back to the home district
+    ended: AnyRule | None   # the rule that applied just before
     until: datetime | None  # the next change
 
 
-def _rule_at(at: datetime, rules: list[Rule], timezones: dict[int, str]) -> Rule | None:
-    return next((r for r in sorted(rules, key=lambda r: r.id) if r.covers_at(at, timezones[r.wilayah_id])), None)
+def _rule_at(at: datetime, rules: list[AnyRule], timezones: dict[int, str]) -> AnyRule | None:
+    return next((r for r in rules if r.covers_at(at, timezones[r.wilayah_id])), None)
 
 
-def due_change(home: int, rules: list[Rule], timezones: dict[int, str], now: datetime,
+def due_change(home: int, rules: Iterable[AnyRule], timezones: dict[int, str], now: datetime,
                grace: timedelta) -> LocationChange | None:
     """The latest change of district in (now - grace, now], if any. Moving
     between two windows of the same district is not a change."""
-    def district(rule: Rule | None) -> int:
+    def district(rule: AnyRule | None) -> int:
         return rule.wilayah_id if rule else home
 
+    rules = by_priority(rules)
     minute = timedelta(minutes=1)
     at = now.astimezone(UTC).replace(second=0, microsecond=0)
     while at > now - grace:
@@ -158,8 +241,12 @@ def due_change(home: int, rules: list[Rule], timezones: dict[int, str], now: dat
             # A rule saved after its window's edge: the user was just told.
             if any(r and r.created_at and r.created_at > at for r in (before, after)):
                 return None
-            until = next((t for i in range(1, WEEK + 1)
-                          if district(_rule_at(t := at + i * minute, rules, timezones)) != district(after)), None)
+            # Nothing comes before a one-time rule, so look from its end; it can be weeks away.
+            start = at + minute
+            if isinstance(after, OneTime):
+                start = after.end.replace(tzinfo=ZoneInfo(timezones[after.wilayah_id])).astimezone(UTC)
+            until = next((t for i in range(WEEK)
+                          if district(_rule_at(t := start + i * minute, rules, timezones)) != district(after)), None)
             return LocationChange(at, district(after), after, before, until)
         at -= minute
     return None

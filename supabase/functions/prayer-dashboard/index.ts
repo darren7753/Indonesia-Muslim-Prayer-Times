@@ -23,7 +23,9 @@ const dashboard = (chatId: number) => sql.begin("read only", (tx) => tx`
   with me as (
       select wilayah_id as home from app.subscriptions where chat_id = ${chatId} and is_active
   ), rules as (
-      select r.* from app.schedule_rules r, me where r.chat_id = ${chatId} and r.removed_at is null
+      select r.* from me join app.schedule_rules r on r.chat_id = ${chatId} and r.removed_at is null
+      join gold.dm_wilayah w on w.wilayah_id = r.wilayah_id
+      where r.ends_at is null or r.ends_at > now() at time zone w.timezone
   ), places as (
       select home as id, 0::bigint as sort from me
       union all
@@ -32,7 +34,10 @@ const dashboard = (chatId: number) => sql.begin("read only", (tx) => tx`
   select me.home,
          (select coalesce(json_agg(json_build_object(
                      'id', id, 'place', wilayah_id, 'days', days,
-                     'start', to_char(start_time, 'HH24:MI'), 'end', to_char(end_time, 'HH24:MI')) order by id), '[]')
+                     'start', to_char(start_time, 'HH24:MI'), 'end', to_char(end_time, 'HH24:MI'),
+                     -- one-time rules have these two instead, in the district's local time
+                     'from', to_char(starts_at, 'YYYY-MM-DD HH24:MI'),
+                     'until', to_char(ends_at, 'YYYY-MM-DD HH24:MI')) order by id), '[]')
           from rules) as rules,
          (select json_agg(json_build_object(
                      'id', w.wilayah_id,

@@ -41,7 +41,7 @@ from prayer_reminder.messages import (
     reminder_text,
 )
 from prayer_reminder.schedule import (
-    Rule,
+    AnyRule,
     due_change,
     due_entries,
     locations_for_day,
@@ -93,8 +93,8 @@ class SenderData:
         version = db.subscribers_version(conn)
         if version != self._version:
             rules = db.all_rules(conn)
-            self.groups: dict[tuple[int, tuple[Rule, ...]], list[int]] = {}  # chats with the same schedule
-            self.rules: dict[int, tuple[Rule, ...]] = {}
+            self.groups: dict[tuple[int, tuple[AnyRule, ...]], list[int]] = {}  # chats with the same schedule
+            self.rules: dict[int, tuple[AnyRule, ...]] = {}
             for chat_id, home in db.active_subscriptions(conn):
                 self.rules[chat_id] = tuple(rules.get(chat_id, ()))
                 self.groups.setdefault((home, self.rules[chat_id]), []).append(chat_id)
@@ -139,7 +139,7 @@ def _load_due(pool: ConnectionPool, data: SenderData, now: datetime) -> list[dic
         return messages + _nightly(data, db.due_nightly(conn, NIGHTLY_SCHEDULE_HOUR, room))
 
 
-def _due_for(data: SenderData, home: int, rules: tuple[Rule, ...], now: datetime) -> list[dict]:
+def _due_for(data: SenderData, home: int, rules: tuple[AnyRule, ...], now: datetime) -> list[dict]:
     """Location change and reminders for one home district and set of rules."""
     regions = {w: data.regions[w] for w in (home, *(r.wilayah_id for r in rules))}
     timezones = {w: r["timezone"] for w, r in regions.items()}
@@ -169,7 +169,7 @@ def _nightly(data: SenderData, due: list[dict]) -> list[dict]:
         locations = locations_for_day(d, home, data.rules.get(n["chat_id"], ()))
         by_district = {w: data.times(w, d) for w, _ in locations}
         missing |= {(w, d) for w, times in by_district.items() if not times}
-        if by_district[home]:
+        if by_district[locations[0][0]]:
             text = format_day(d, locations, by_district, data.regions, title="🌙 <b>Tomorrow's schedule</b>")
             messages.append({**n, "kind": "nightly_schedule", "ref": d.isoformat(), "text": text})
     for w, d in sorted(missing):

@@ -302,11 +302,12 @@ async def _send_schedule(update: Update, ctx: ContextTypes.DEFAULT_TYPE, days_ah
 
     def q():
         with pool.connection() as conn:
-            locations = locations_for_day(d, region["wilayah_id"], db.list_rules(conn, update.effective_chat.id))
+            locations = locations_for_day(d, region["wilayah_id"],
+                                          db.list_rules(conn, update.effective_chat.id, ended_days=1))
             return (locations, {w: db.times_for_day(conn, w, d) for w, _ in locations},
                     {w: db.get_region(conn, w) for w, _ in locations})
     locations, times, regions = await _run(q)
-    if not times[region["wilayah_id"]]:
+    if not times[locations[0][0]]:
         await update.message.reply_text("That schedule isn't available yet. Please try again later.")
         return
     await update.message.reply_html(format_day(d, locations, times, regions))
@@ -333,6 +334,12 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         await rules_bot.remove(update, ctx, int(parts[1]))
     elif parts[0] == "RS" and len(parts) == 2:
         await rules_bot.district_chosen(update, ctx, int(parts[1]))
+    elif parts[0] == "K" and len(parts) == 2:
+        await rules_bot.kind_chosen(update, ctx, parts[1])
+    elif parts[0] in ("CS", "CE") and len(parts) == 2:
+        await rules_bot.date_chosen(update, ctx, parts[0], parts[1])
+    elif parts[0] in ("HS", "HE") and len(parts) == 2:
+        await rules_bot.hour_chosen(update, ctx, parts[0], parts[1])
     elif parts[0] == "D" and len(parts) == 2:
         await rules_bot.days_chosen(update, ctx, parts[1])
     elif parts[0] == "T" and len(parts) == 2:

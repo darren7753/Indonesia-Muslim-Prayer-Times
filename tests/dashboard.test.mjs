@@ -75,3 +75,17 @@ test("passed morning times fade once Dzuhur is next", () => {
   assert.equal(faded("06:02:59"), 0);
   assert.equal(faded("06:03:00"), 4);
 });
+
+test("a one-time location comes before the recurring ones, and only once", () => {
+  const stay = { id: 2, place: 3, days: null, from: "2026-12-21 09:00", until: "2026-12-22 00:00" };
+  const both = { home: 1, rules: [monday, stay], places: [place(1), place(2), place(3)] };
+  assert.equal(activePlace(both, wib("08:59:59")), 2);
+  assert.equal(activePlace(both, wib("09:00:00")), 3);
+  assert.equal(activePlace(both, wib("23:59:59")), 3);
+  assert.equal(activePlace(both, wib("00:00:00", "2026-12-22")), 1);
+  assert.equal(activePlace(both, wib("09:00:00", "2026-12-28")), 2); // a week later
+  const wita = { ...both, places: [place(1), place(2), place(3, 480)] };
+  assert.equal(activePlace(wita, wib("08:00:00")), 3); // 09:00 WITA
+  assert.equal(ruleText(stay), "One-time: Mon 21 Dec 09:00 – 24:00");
+  assert.equal(ruleText({ from: "2026-12-26 18:00", until: "2027-01-03 10:00" }), "One-time: Sat 26 Dec 18:00 – Sun 3 Jan 10:00");
+});

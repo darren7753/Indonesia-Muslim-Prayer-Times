@@ -12,7 +12,7 @@ import psycopg
 from dotenv import load_dotenv
 from psycopg.types.json import Jsonb
 
-from prayer_reminder.schedule import Rule, overlapping
+from prayer_reminder.schedule import AnyRule, OneTime, Rule, overlapping
 
 
 def connect() -> psycopg.Connection:
@@ -60,7 +60,7 @@ def active_wilayah_ids(conn) -> list[int]:
            union
            select r.wilayah_id from app.schedule_rules r
            join app.subscriptions s on s.chat_id = r.chat_id and s.is_active
-           where r.removed_at is null
+           where r.removed_at is null and (r.ends_at is null or r.ends_at > now() at time zone 'UTC')
            order by 1"""
     ).fetchall()
     return [r[0] for r in rows]
@@ -242,28 +242,34 @@ def active_subscriptions(conn) -> list[tuple[int, int]]:
     ).fetchall()
 
 
-RULE_COLUMNS = "wilayah_id, days, start_time, end_time, id, created_at"
+# One-time rules also stay for %(ended_days)s days after they end. Their times are
+# local to the district.
+RULES = """select r.chat_id, r.wilayah_id, r.days, r.start_time, r.end_time, r.starts_at, r.ends_at, r.id, r.created_at
+           from app.schedule_rules r
+           left join gold.dm_wilayah w on w.wilayah_id = r.wilayah_id
+           where r.removed_at is null
+             and (r.ends_at is null or r.ends_at > (now() at time zone coalesce(w.timezone, 'Asia/Jakarta'))
+                                                   - make_interval(days => %(ended_days)s))"""
 
 
-def _rule(row: tuple) -> Rule:
-    wilayah_id, days, start, end, rule_id, created_at = row
+def _rule(row: tuple) -> AnyRule:
+    wilayah_id, days, start, end, starts_at, ends_at, rule_id, created_at = row
+    if ends_at:
+        return OneTime(wilayah_id, starts_at, ends_at, rule_id, created_at)
     return Rule(wilayah_id, tuple(days), start, end, rule_id, created_at)
 
 
-def list_rules(conn, chat_id: int) -> list[Rule]:
-    rows = conn.execute(
-        f"select {RULE_COLUMNS} from app.schedule_rules where chat_id = %s and removed_at is null order by id",
-        (chat_id,),
-    )
-    return [_rule(r) for r in rows]
+def list_rules(conn, chat_id: int, ended_days: int = 0) -> list[AnyRule]:
+    rows = conn.execute(f"{RULES} and r.chat_id = %(chat_id)s order by r.id",
+                        {"chat_id": chat_id, "ended_days": ended_days})
+    return [_rule(r[1:]) for r in rows]
 
 
-def all_rules(conn) -> dict[int, list[Rule]]:
-    """The rules of every chat that has any."""
-    found: dict[int, list[Rule]] = {}
-    for chat_id, *row in conn.execute(
-        f"select chat_id, {RULE_COLUMNS} from app.schedule_rules where removed_at is null order by id"
-    ):
+def all_rules(conn) -> dict[int, list[AnyRule]]:
+    """The rules of every chat that has any, for the sender. It still needs a
+    one-time rule that just ended, to say so."""
+    found: dict[int, list[AnyRule]] = {}
+    for chat_id, *row in conn.execute(f"{RULES} order by r.id", {"ended_days": 1}):
         found.setdefault(chat_id, []).append(_rule(row))
     return found
 
@@ -278,12 +284,17 @@ def subscribers_version(conn) -> tuple[int, ...]:
     ).fetchone()
 
 
-def add_rule(conn, chat_id: int, rule: Rule) -> Rule | None:
+def add_rule(conn, chat_id: int, rule: AnyRule) -> AnyRule | None:
     """Store a rule unless it overlaps one; returns the clashing rule if so."""
     # Locking the subscription row stops two quick taps adding the same rule.
     conn.execute("select 1 from app.subscriptions where chat_id = %s for update", (chat_id,))
     clash = overlapping(rule, list_rules(conn, chat_id))
-    if clash is None:
+    if clash is None and isinstance(rule, OneTime):
+        conn.execute(
+            "insert into app.schedule_rules (chat_id, wilayah_id, starts_at, ends_at) values (%s, %s, %s, %s)",
+            (chat_id, rule.wilayah_id, rule.start, rule.end),
+        )
+    elif clash is None:
         conn.execute(
             """insert into app.schedule_rules (chat_id, wilayah_id, days, start_time, end_time)
                values (%s, %s, %s, %s, %s)""",

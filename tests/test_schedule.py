@@ -7,8 +7,9 @@ from prayer_reminder.messages import (
     format_rules,
     location_change_text,
 )
-from prayer_reminder.rules_bot import toggle_days
+from prayer_reminder.rules_bot import date_keyboard, hour_keyboard, toggle_days
 from prayer_reminder.schedule import (
+    OneTime,
     Rule,
     days_text,
     due_change,
@@ -16,8 +17,11 @@ from prayer_reminder.schedule import (
     locations_for_day,
     next_entry,
     overlapping,
+    parse_end,
     parse_range,
+    parse_time,
     plan_day,
+    rule_text,
 )
 
 MON, SAT = date(2026, 12, 14), date(2026, 12, 19)
@@ -170,3 +174,91 @@ def test_rule_picker_keeps_its_prefix():
 def test_quick_window_check_matches_the_full_list_of_minutes():
     for rule in (Rule(1, (1, 5), time(8), time(17)), Rule(1, (7,), time(22), time(6)), Rule(1, (3,), time(0), time(0))):
         assert {m for m in range(7 * 24 * 60) if rule._covers(m)} == rule.minutes()
+
+
+# ---------------- one-time locations ----------------
+
+THIRD = 3
+TIMES[THIRD] = [("Subuh", "04:11"), ("Dzuhur", "11:52"), ("Maghrib", "18:07")]
+TUE, SUN = MON + timedelta(days=1), SAT + timedelta(days=1)
+
+
+def dt(d, h, m=0):
+    return datetime(d.year, d.month, d.day, h, m)
+
+
+STAY = OneTime(THIRD, dt(MON, 10), dt(TUE, 9), id=2)  # during WORK's hours
+
+
+def test_one_time_comes_before_recurring_and_home_and_ends_by_itself():
+    def districts(d):
+        return [w for *_, w in plan_day(d, HOME, [WORK, STAY], times)]
+    assert districts(MON) == [HOME, THIRD, THIRD]
+    assert districts(TUE) == [THIRD, OFFICE, HOME]
+    assert districts(MON + timedelta(days=7)) == [HOME, OFFICE, HOME]
+
+
+def test_one_time_overlaps_only_other_one_time_locations():
+    assert overlapping(STAY, [WORK]) is None and overlapping(WORK, [STAY]) is None
+    assert overlapping(OneTime(OFFICE, dt(TUE, 8), dt(TUE, 12)), [WORK, STAY]) == STAY
+    assert overlapping(OneTime(OFFICE, dt(TUE, 9), dt(TUE, 12)), [STAY]) is None
+
+
+def test_one_time_changes():
+    rules, tz = [WORK, STAY], ZoneInfo("Asia/Jakarta")
+    start = due_change(HOME, rules, ZONES, at(MON, 10), GRACE)
+    assert (start.rule, start.ended, start.until) == (STAY, WORK, STAY.end.replace(tzinfo=tz))
+    assert "until Tuesday, 15 December, 09:00 WIB." in location_change_text(start, None, REGIONS)
+    assert due_change(HOME, rules, ZONES, at(MON, 17), GRACE) is None  # the office hours end unnoticed
+    back = due_change(HOME, rules, ZONES, at(TUE, 9), GRACE)
+    assert (back.rule, back.until) == (WORK, at(TUE, 17))
+    home = due_change(HOME, [STAY], ZONES, at(TUE, 9), GRACE)
+    assert location_change_text(home, None, REGIONS) == (
+        "🏠 You're back to your home district, <b>Home, Kota &lt;X&gt;</b>\n\n"
+        "Your one-time location, Third, Kota &lt;X&gt;, has ended.")
+
+
+def test_a_recurring_window_ends_early_when_a_one_time_location_starts():
+    assert due_change(HOME, [WORK, STAY], ZONES, at(MON, 8), GRACE).until == at(MON, 10)
+
+
+def test_one_time_can_last_longer_than_a_week():
+    long = OneTime(THIRD, dt(MON, 0), dt(MON + timedelta(days=21), 0))
+    change = due_change(HOME, [WORK, long], ZONES, at(MON, 0), GRACE)
+    assert change.until == at(MON + timedelta(days=21), 0)
+    assert "until Sunday, 3 January, 24:00 WIB." in location_change_text(change, None, REGIONS)
+
+
+def test_day_lists_only_the_locations_that_apply():
+    def listed(d, rules):
+        return [w for w, _ in locations_for_day(d, HOME, rules)]
+    long = OneTime(THIRD, dt(MON, 10), dt(MON + timedelta(days=2), 9), id=2)
+    assert listed(MON, [WORK, long]) == [HOME, OFFICE, THIRD]
+    assert listed(TUE, [WORK, long]) == [THIRD]  # away the whole day
+    assert listed(SUN, [WORK, long]) == [HOME]
+    text = day_text(TUE, [WORK, long])
+    assert text.count("<pre>") == 1 and "📍 <b>Third" in text and "One-time: Mon 14 Dec 10:00 – Wed 16 Dec 09:00" in text
+    at_home = OneTime(HOME, dt(MON, 0), dt(TUE, 0), id=2)  # a day off, instead of the office
+    assert listed(MON, [WORK, at_home]) == [HOME]
+
+
+def test_one_time_text():
+    assert rule_text(OneTime(1, dt(SAT, 18), dt(SUN, 10))) == "One-time: Sat 19 Dec 18:00 – Sun 20 Dec 10:00"
+    assert rule_text(OneTime(1, dt(SAT, 18), dt(SUN, 0))) == "One-time: Sat 19 Dec 18:00 – 24:00"
+    assert "A one-time location comes first." in format_rules("H", [STAY], {THIRD: "T"})
+
+
+def test_parse_time_and_end():
+    assert [parse_time(x) for x in ("18:30", " 6 ", "18.05", "24:00", "x")] == [time(18, 30), time(6), time(18, 5), None, None]
+    assert parse_end(SAT, "24:00") == parse_end(SAT, "24") == dt(SUN, 0)
+    assert parse_end(SAT, "10:15") == dt(SAT, 10, 15) and parse_end(SAT, "25:00") is None
+
+
+def test_day_and_time_pickers():
+    thursday = date(2026, 12, 24)
+    rows = [[(b.text, b.callback_data) for b in row] for row in date_keyboard("CS", thursday).inline_keyboard]
+    assert rows[0] == [("▶️ Now", "CS:now")] and [len(r) for r in rows[1:6]] == [7] * 5
+    assert rows[2][2:4] == [(" ", "CS:x"), ("24", "CS:20261224")] and rows[3][4] == ("1 Jan", "CS:20270101")
+    assert [b.text for b in date_keyboard("CE", thursday, 1).inline_keyboard[-1]] == ["‹ Earlier", "Later ›"]
+    hours = [b.text for row in hour_keyboard("HS", thursday, dt(thursday, 18)).inline_keyboard for b in row]
+    assert hours == ["20:00", "22:00", "✏️ Type a time"]
