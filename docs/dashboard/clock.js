@@ -47,18 +47,20 @@ export function daySchedule(place, nowMs) {
   const times = tomorrow ? place.days[addDay(date)] : today;
   if (!times) return null;
   const i = tomorrow ? 0 : next;
-  // The clock shows 12 hours, so 06:00 and 18:00 share a spot. Dzuhur starts the
-  // second half of the day. `other` marks the half that isn't on now, except the next time.
+  // One turn of the clock is 12 hours, so 06:00 and 18:00 share a spot. What comes within
+  // the next turn stands out. `other` marks what is further away, and once Dzuhur is next,
+  // the morning that has passed.
   const noon = times.findIndex(([name]) => name === "Dzuhur");
+  const until = (time) => minutes(time) * 60 + (tomorrow ? 86_400 : 0) - seconds;
   return {
     date, seconds, tomorrow, next: i,
-    left: minutes(times[i][1]) * 60 + (tomorrow ? 86_400 : 0) - seconds,
+    left: until(times[i][1]),
     times: times.map(([name, time], j) => ({
       name: LABELS[name] ?? name,
       prayer: PRAYERS.includes(name),
       time,
       angle: angle(minutes(time) * 60),
-      other: j !== i && (i <= noon ? j >= noon : j < noon),
+      other: j < i ? j < noon && i >= noon : until(time) > 43_200,
       state: j === i ? "next" : !tomorrow && j < i ? "past" : "later",
     })),
   };

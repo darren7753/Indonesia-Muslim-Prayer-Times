@@ -58,13 +58,20 @@ test("clock positions and texts", () => {
   assert.equal(ruleText({ days: [1, 2, 3, 4, 5, 6, 7], start: "00:00", end: "00:00" }), "Every day, all day");
 });
 
-test("the ring brings out the half of the day that is on now", () => {
-  const shown = (time) => daySchedule(place(1), wib(time)).times.filter((t) => !t.other).map((t) => t.name);
-  const morning = ["Imsak", "Subuh", "Sunrise", "Duha"], evening = ["Dzuhur", "Ashar", "Maghrib", "Isya"];
-  assert.deepEqual(shown("05:00:00"), morning);
-  assert.deepEqual(shown("06:02:59"), morning);
-  assert.deepEqual(shown("06:03:00"), [...morning, "Dzuhur"]); // it is next
-  assert.deepEqual(shown("11:54:59"), [...morning, "Dzuhur"]);
-  assert.deepEqual(shown("11:55:00"), evening);
-  assert.deepEqual(shown("20:30:00"), morning); // tomorrow's
+test("the ring brings out everything that comes in the next 12 hours", () => {
+  const bold = (time) => daySchedule(place(1), wib(time)).times
+    .filter((t) => !t.other && t.state !== "past").map((t) => t.name).join(" ");
+  assert.equal(bold("02:00:00"), "Imsak Subuh Sunrise Duha Dzuhur");
+  assert.equal(bold("04:30:00"), "Sunrise Duha Dzuhur Ashar");
+  assert.equal(bold("08:27:00"), "Dzuhur Ashar Maghrib Isya");
+  assert.equal(bold("13:00:00"), "Ashar Maghrib Isya");
+  assert.equal(bold("22:14:00"), "Imsak Subuh Sunrise Duha"); // tomorrow's
+  assert.equal(bold("23:54:59"), "Imsak Subuh Sunrise Duha");
+  assert.equal(bold("23:55:00"), "Imsak Subuh Sunrise Duha Dzuhur");
+});
+
+test("passed morning times fade once Dzuhur is next", () => {
+  const faded = (time) => daySchedule(place(1), wib(time)).times.filter((t) => t.other && t.state === "past").length;
+  assert.equal(faded("06:02:59"), 0);
+  assert.equal(faded("06:03:00"), 4);
 });

@@ -61,7 +61,7 @@ The **Dashboard** button next to the message box opens a page inside Telegram ([
 
 - **Clock:** a normal 12-hour clock with a dot for every prayer time. The blue dot is the next one.
 - **Gold:** the time left until the next prayer time. It shrinks as the time comes closer.
-- **Faded times:** 06:00 and 18:00 share a spot on a 12-hour clock, so only the current half of the day stands out: Imsak to Duha, then Dzuhur to Isya. After Isya it shows tomorrow.
+- **Faded times:** 06:00 and 18:00 share a spot on a 12-hour clock, so only the times coming in the next 12 hours are bold. Later ones are faded, and passed ones are grey. After Isya it shows tomorrow.
 - **Several locations:** one tab each. It opens on the location that applies now, and switches by itself when another one's hours start or end.
 - **Theme:** follows the user's Telegram theme.
 
