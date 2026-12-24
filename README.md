@@ -5,7 +5,7 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 <h3 align="center"><a href="https://t.me/darrens_prayer_times_bot">Open @darrens_prayer_times_bot in Telegram</a></h3>
 
 <p align="center">
-<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo.webp" width="420" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
+<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo.webp" width="640" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
 <sub>▶ Click the video to watch it with music</sub>
 </p>
 

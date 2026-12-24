@@ -8,7 +8,7 @@ reminders, and the dashboard. Every message and button comes from the bot's real
 real times. Needs Google Chrome and ffmpeg; takes about two minutes. Options:
 
     --stills        only a few frames, into the folder it prints
-    --feed DIR      a 4:5 version for posts, with the description beside the phone
+    --story DIR     a 9:16 version for stories, with the description above the phone
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ from demo_chat import (
     WIB,
     Clock,
 )
-from PIL import Image
+from PIL import Image, ImageDraw
 from playwright.async_api import async_playwright
 from telegram import ReplyKeyboardMarkup
 
@@ -567,53 +567,37 @@ def mp4(tmp: Path, music: Path, out: Path) -> None:
     )
 
 
-def webp(video: Path, out: Path, w: int = 648, h: int = 1152, fps: int = 12) -> None:
-    """The silent version for the README; identical frames in a row are stored once."""
-    raw = subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-i",
-            video,
-            "-vf",
-            f"fps={fps},scale={w}:{h}:flags=lanczos",
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "-",
-        ],
-        capture_output=True,
-        check=True,
-    ).stdout
+def webp(tmp: Path, out: Path, w: int = 864, h: int = 1080, fps: int = 12, radius: int = 38) -> None:
+    """The silent version for the README; identical frames in a row are stored once.
+
+    GitHub removes styling, so the rounded corners are cut out of the picture itself."""
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-framerate", str(FPS), "-i", tmp / "%05d.jpg",
+                          "-vf", f"fps={fps},scale={w}:{h}:flags=lanczos", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    corners = Image.new("L", (w * 4, h * 4))
+    ImageDraw.Draw(corners).rounded_rectangle((0, 0, w * 4 - 1, h * 4 - 1), radius * 4, fill=255)
+    corners = corners.resize((w, h), Image.LANCZOS)
     images, shown, last = [], [], None
     for i in range(0, len(raw), w * h * 3):
-        frame = raw[i : i + w * h * 3]
+        frame = raw[i:i + w * h * 3]
         if frame == last:
             shown[-1] += 1
         else:
-            images.append(Image.frombytes("RGB", (w, h), frame))
+            image = Image.frombytes("RGB", (w, h), frame)
+            image.putalpha(corners)
+            images.append(image)
             shown.append(1)
             last = frame
-    images[0].save(
-        out,
-        save_all=True,
-        append_images=images[1:],
-        duration=[round(n * 1000 / fps) for n in shown],
-        loop=0,
-        quality=55,
-        method=3,
-        kmax=60,
-    )
+    images[0].save(out, save_all=True, append_images=images[1:], duration=[round(n * 1000 / fps) for n in shown],
+                   loop=0, quality=65, method=3, kmax=60)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Make the README video.")
     parser.add_argument("--stills", action="store_true")
-    parser.add_argument("--feed", type=Path, metavar="DIR")
+    parser.add_argument("--story", type=Path, metavar="DIR")
     args = parser.parse_args()
-    name = "feed" if args.feed else "story"
+    name = "story" if args.story else "feed"
     if args.stills:
         folder = Path(tempfile.mkdtemp(prefix="video-"))
         asyncio.run(frames(name, folder, True))
@@ -623,11 +607,11 @@ def main() -> None:
         tmp = Path(folder)
         length = asyncio.run(frames(name, tmp, False))
         make_music.write(tmp / "music.wav")
-        out = (args.feed or MEDIA) / ("demo-feed.mp4" if args.feed else "demo.mp4")
+        out = (args.story or MEDIA) / ("demo-story.mp4" if args.story else "demo.mp4")
         mp4(tmp, tmp / "music.wav", out)
         print(f"{out.name}: {length:.0f} s, {out.stat().st_size // 1024} KB")
-        if not args.feed:
-            webp(out, MEDIA / "demo.webp")
+        if not args.story:
+            webp(tmp, MEDIA / "demo.webp")
             print(f"demo.webp: {(MEDIA / 'demo.webp').stat().st_size // 1024} KB")
 
 
