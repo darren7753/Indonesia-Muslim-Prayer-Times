@@ -10,6 +10,12 @@ macro-paths: ["macros"]
 target-path: "target"
 clean-targets: ["target", "dbt_packages"]
 
+vars:
+  # Days of past schedules kept in the tables. They would otherwise grow with every
+  # district and month; the raw responses are never deleted, so older days can be
+  # rebuilt with a larger value.
+  keep_days: 30
+
 models:
   prayer_reminder:
     # Push model/column descriptions into Postgres COMMENTs (visible in Supabase).

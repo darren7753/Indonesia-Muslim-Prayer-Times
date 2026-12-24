@@ -1,4 +1,6 @@
 {{ config(
+    materialized='incremental',
+    unique_key='perubahan_key',
     tags=['fact'],
     indexes=[
       {'columns': ['perubahan_key'], 'unique': True},
@@ -11,6 +13,7 @@
 -- region, day and entry than the previous observation (from either endpoint).
 -- A daily value that disagrees with the monthly one shows up here, and so does
 -- a later re-fetch that differs from an earlier one.
+-- Incremental, so changes stay here after their day has left int_jadwal_observasi.
 with ordered as (
 
     select

@@ -229,6 +229,10 @@ flowchart TD
 
 Because `jadwal_at` is an exact timestamp in the district's own time zone, it compares correctly across WIB, WITA and WIT.
 
+### Only the last 30 days are kept
+
+The schedule tables hold the past 30 days and everything ahead (`keep_days` in `dbt_project.yml`), so they stop growing with every month. With 500 districts and six months of data they take 188 MB instead of 523 MB. The raw responses are never deleted, so older days can be rebuilt, and `fact_jadwal_perubahan` is incremental, so it keeps every change it has logged.
+
 ### Tests
 
 - **dbt unit tests** with made-up data: the daily value wins, monthly fills the gaps, the newest fetch wins, and only real changes are logged.

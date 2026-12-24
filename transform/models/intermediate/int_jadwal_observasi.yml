@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: int_jadwal_observasi
-    description: "All valid time observations from the monthly and daily endpoints, unioned. Input to fact_jadwal (latest value) and fact_jadwal_perubahan (history of changes)."
+    description: "All valid time observations from the monthly and daily endpoints for days from `keep_days` (30) ago onwards, unioned. Input to fact_jadwal (latest value) and fact_jadwal_perubahan (history of changes)."
     columns:
       - name: sumber
         description: "Which endpoint the value came from: bulanan (monthly) or harian (daily)."
