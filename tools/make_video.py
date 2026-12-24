@@ -1,4 +1,4 @@
-"""Make the README video: docs/media/demo.mp4 (with music) and demo.webp (silent, plays by itself).
+"""Make the README video: docs/media/demo.mp4 (with music) and demo-<id>.webp (silent, plays by itself).
 
     uv run --with playwright --with pillow --with numpy --with scipy python tools/make_video.py
 
@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
+import re
 import subprocess
 import tempfile
 from datetime import datetime, timedelta
@@ -592,6 +594,22 @@ def webp(tmp: Path, out: Path, w: int = 864, h: int = 1080, fps: int = 12, radiu
                    loop=0, quality=65, method=3, kmax=60)
 
 
+def publish(preview: Path) -> str:
+    """Put the preview in docs/media under a name made from its content, and point the README to it.
+
+    GitHub keeps showing its saved copy of a picture while the name stays the same."""
+    data, readme = preview.read_bytes(), ROOT / "README.md"
+    name = f"demo-{hashlib.md5(data).hexdigest()[:6]}.webp"
+    text, n = re.subn(r"docs/media/demo[-\w]*\.webp", f"docs/media/{name}", readme.read_text())
+    if n != 1:
+        raise RuntimeError(f"expected one preview in the README, found {n}")
+    for old in MEDIA.glob("demo*.webp"):
+        old.unlink()
+    (MEDIA / name).write_bytes(data)
+    readme.write_text(text)
+    return f"{name}: {len(data) // 1024} KB"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Make the README video.")
     parser.add_argument("--stills", action="store_true")
@@ -611,8 +629,8 @@ def main() -> None:
         mp4(tmp, tmp / "music.wav", out)
         print(f"{out.name}: {length:.0f} s, {out.stat().st_size // 1024} KB")
         if not args.story:
-            webp(tmp, MEDIA / "demo.webp")
-            print(f"demo.webp: {(MEDIA / 'demo.webp').stat().st_size // 1024} KB")
+            webp(tmp, tmp / "demo.webp")
+            print(publish(tmp / "demo.webp"))
 
 
 if __name__ == "__main__":
