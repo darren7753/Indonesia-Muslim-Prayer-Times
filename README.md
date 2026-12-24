@@ -2,7 +2,12 @@
 
 A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,284 districts (kecamatan), using the official schedule from Kemenag (the Ministry of Religious Affairs).
 
-**Bot:** [@darrens_prayer_times_bot](https://t.me/darrens_prayer_times_bot)
+<h3 align="center"><a href="https://t.me/darrens_prayer_times_bot">Open @darrens_prayer_times_bot in Telegram</a></h3>
+
+<p align="center">
+<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo.webp" width="420" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
+<sub>▶ Click the video to watch it with music</sub>
+</p>
 
 ## What it does
 
@@ -14,60 +19,15 @@ A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,28
 - **Commands:** `/location`, `/schedule`, `/today`, `/tomorrow`, `/stop`, `/help`.
 - **Always up to date:** the schedule is fetched monthly as a backup and again the day before. If Kemenag changes a time, the newer one wins and the change is logged.
 
-## What the messages look like
-
-An example user lives in Kelapa Gading (Jakarta) and works in Serpong (South Tangerang), Mon–Fri 08:00–17:00.
-
-**What the bot sends on its own:**
-
-<table>
-<tr>
-<td width="33%" align="center"><img src="docs/media/telegram-reminders.webp" alt="Telegram: It's time for Subuh prayer, Sunrise in 30 minutes, Sunrise, and Duha time has started, each with the full location"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-locations.webp" alt="Telegram: at 08:00 the location changes to Serpong, the Dzuhur reminders follow Serpong, and at 17:00 it goes back to the home district, Kelapa Gading"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-tomorrow.webp" alt="Telegram: Tomorrow's schedule at 21:00, with all 8 times for Kelapa Gading and for Serpong"></td>
-</tr>
-<tr>
-<td align="center"><b>Reminders</b><br><sub>30 minutes before each time, and again when it starts</sub></td>
-<td align="center"><b>Location changes</b><br><sub>A message when another location's hours start, and when they end</sub></td>
-<td align="center"><b>Tomorrow's schedule</b><br><sub>Every night at 21:00, all 8 times for each location that applies</sub></td>
-</tr>
-</table>
-
-**What it answers:**
-
-<table>
-<tr>
-<td width="33%" align="center"><img src="docs/media/telegram-choose-district.webp" alt="Telegram: /location, then DKI Jakarta, Jakarta Utara and Kelapa Gading; the bot saves the home district and shows today's schedule"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-add-location.webp" alt="Telegram: /schedule, Add a location, then Serpong, Weekdays and Office hours; the bot saves the second location"></td>
-<td width="33%" align="center"><img src="docs/media/telegram-today.webp" alt="Telegram: /today, answered with today's 8 times for Kelapa Gading"></td>
-</tr>
-<tr>
-<td align="center"><b>Choose a district</b><br><sub><code>/location</code>, then province, regency or city, and district</sub></td>
-<td align="center"><b>Add another location</b><br><sub><code>/schedule</code>, then the district, days and hours</sub></td>
-<td align="center"><b>Any day on request</b><br><sub><code>/today</code> and <code>/tomorrow</code> send the same schedule</sub></td>
-</tr>
-</table>
-
-<sub>The chats are drawn by <code>tools/make_readme_media.py</code>, which runs the bot's real code for a demo user and records every message and button it would send, with Kemenag's real times for 21 and 22 December 2026. Only the Telegram-style frame around them is redrawn.</sub>
-
 ## The dashboard
 
-The **Dashboard** button next to the message box opens a page inside Telegram ([Mini App](https://core.telegram.org/bots/webapps)). A full day for the same user, in about half a minute:
-
-<table>
-<tr>
-<td width="38%" align="center"><img src="docs/media/dashboard-day.webp" alt="The dashboard through a full Monday: a 12-hour ring with the prayer times and a countdown; the tab switches from Kelapa Gading to Serpong at 08:00 and back at 17:00"></td>
-<td>
+The **Dashboard** button next to the message box opens a page inside Telegram ([Mini App](https://core.telegram.org/bots/webapps)). It is at the end of the video.
 
 - **Clock:** a normal 12-hour clock with a dot for every prayer time. The blue dot is the next one.
 - **Gold:** the time left until the next prayer time. It shrinks as the time comes closer.
 - **Faded times:** 06:00 and 18:00 share a spot on a 12-hour clock, so only the times coming in the next 12 hours are bold. Later ones are faded, and passed ones are grey. After Isya it shows tomorrow.
 - **Several locations:** one tab each. It opens on the location that applies now, and switches by itself when another one's hours start or end.
 - **Theme:** follows the user's Telegram theme.
-
-</td>
-</tr>
-</table>
 
 Each user sees only their own locations. Telegram signs the user's ID when the page opens, and a Supabase Edge Function checks that signature before it reads anything:
 
@@ -87,8 +47,6 @@ sequenceDiagram
 ```
 
 The page uses the server's clock, so a phone with the wrong time still counts down correctly, and it reloads the data every 10 minutes to pick up changes made in the bot.
-
-<sub>The animation is recorded by <code>tools/make_dashboard_media.py</code> from the real page, with Kemenag's real times and a clock that slows down around every change.</sub>
 
 ## The big picture
 
@@ -315,7 +273,7 @@ flowchart TD
 - **Never late:** if the bot was down, reminders more than 5 minutes old are skipped instead of arriving at the wrong time.
 - **Many people at once:** in one city everybody's reminder is due in the same minute. Messages go out in parallel, 25 a second (Telegram allows about 30), and reminders go before nightly schedules. Subscribers and times are kept in memory and read again only when something changes. The sender has its own database connections, so a rush of sign-ups can't delay it.
 - **Records:** `app.deliveries` keeps 7 days; announcements are kept.
-- **Wording:** see [What the messages look like](#what-the-messages-look-like).
+- **Wording:** every message is in `src/prayer_reminder/messages.py`.
 
 `tools/load_test.py` runs the real bot against a temporary Postgres and a fake Telegram that are as slow and as strict as the real ones, with everyone due in the same minute while others sign up and send commands:
 
@@ -483,11 +441,17 @@ supabase/         the Edge Function that returns a user's times
 deploy/           systemd unit, crontab, job and health-check scripts
 announcements/    release notes sent through the bot
 tests/            pytest and node:test
-tools/            the load test, and scripts that draw the pictures in this README
-docs/media/       those pictures
+tools/            the load test, and scripts that make the video in this README
+docs/media/       that video, with music and as a silent preview
 ```
 
-To redraw the README pictures after changing a message (needs Google Chrome): `uv run --with playwright --with pillow python tools/make_readme_media.py`. For the dashboard, run `tools/make_dashboard_media.py` the same way.
+To remake the video after changing a message (needs Google Chrome and ffmpeg):
+
+```bash
+uv run --with playwright --with pillow --with numpy --with scipy python tools/make_video.py
+```
+
+It runs the bot's real code for a demo user who lives in Kelapa Gading and works in Serpong, records every message and button, and ends on the real dashboard page, with Kemenag's real times for 20 to 22 December 2026. Only the phone and the Telegram-style chat around them are drawn. The music is made in code too, by `tools/make_music.py`.
 
 ## License
 
