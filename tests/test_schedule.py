@@ -165,3 +165,8 @@ def test_location_change_uses_the_rule_districts_timezone():
 def test_rule_picker_keeps_its_prefix():
     m = build_picker([(317206, "Kelapa Gading")], "c", 3172, 0, "R")
     assert [b.callback_data for row in m.inline_keyboard for b in row] == ["RS:317206", "RL:k:31:0"]
+
+
+def test_quick_window_check_matches_the_full_list_of_minutes():
+    for rule in (Rule(1, (1, 5), time(8), time(17)), Rule(1, (7,), time(22), time(6)), Rule(1, (3,), time(0), time(0))):
+        assert {m for m in range(7 * 24 * 60) if rule._covers(m)} == rule.minutes()

@@ -292,7 +292,7 @@ flowchart TD
     DUE --> SENT{"Already sent?<br/>app.deliveries"}
     SENT -- "yes" --> SKIP["Skip"]
     SENT -- "no" --> CLAIM["Claim it first<br/>insert into app.deliveries"]
-    CLAIM --> SEND["Send the Telegram message"]
+    CLAIM --> SEND["Send the Telegram message<br/>25 a second"]
     SEND --> OK{"Result"}
     OK -- "sent" --> DONE["Mark sent<br/>sent_at - scheduled_for = delivery lag"]
     OK -- "user blocked the bot" --> BLK["Mark failed<br/>turn the subscription off, log blocked"]
@@ -309,7 +309,16 @@ flowchart TD
 
 - **Never twice:** `app.deliveries` has a unique key on chat, kind and ref, and a message is claimed before it is sent. A restart, or two copies of the bot, cannot send the same reminder twice.
 - **Never late:** if the bot was down, reminders more than 5 minutes old are skipped instead of arriving at the wrong time.
+- **Many people at once:** in one city everybody's reminder is due in the same minute. Messages go out in parallel, 25 a second (Telegram allows about 30), and reminders go before nightly schedules. Subscribers and times are kept in memory and read again only when something changes. The sender has its own database connections, so a rush of sign-ups can't delay it.
+- **Records:** `app.deliveries` keeps 7 days; announcements are kept.
 - **Wording:** see [What the messages look like](#what-the-messages-look-like).
+
+`tools/load_test.py` runs the real bot against a temporary Postgres and a fake Telegram that are as slow and as strict as the real ones, with everyone due in the same minute while others sign up and send commands:
+
+| People | Last reminder after | Missing or sent twice |
+|---|---|---|
+| 1,000 | 42 s | 0 |
+| 3,000 | 2 min | 0 |
 
 ### A day for one subscriber
 
@@ -470,7 +479,7 @@ supabase/         the Edge Function that returns a user's times
 deploy/           systemd unit, crontab, job and health-check scripts
 announcements/    release notes sent through the bot
 tests/            pytest and node:test
-tools/            scripts that draw the phones and record the animation in this README
+tools/            the load test, and scripts that draw the pictures in this README
 docs/media/       those pictures
 ```
 

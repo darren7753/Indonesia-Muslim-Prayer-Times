@@ -14,14 +14,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from dotenv import load_dotenv
+from psycopg_pool import ConnectionPool
 from telegram import Bot
-from telegram.error import Forbidden, TelegramError
+from telegram.ext import AIORateLimiter, ExtBot
 
 from prayer_reminder import db
+from prayer_reminder.sender import send_all
 
 log = logging.getLogger("prayer_reminder.announce")
 
 MAX_LENGTH = 4096  # Telegram's limit for one message
+PER_SECOND = 4  # slow on purpose: the bot may be sending reminders at the same time
 
 
 def run(path: str, send: bool) -> int:
@@ -49,25 +52,14 @@ async def _preview(token: str, chat_id: int, text: str) -> int:
 
 
 async def _send_all(token: str, ref: str, text: str) -> int:
-    sent = failed = skipped = 0
-    with db.connect() as conn:
-        async with Bot(token) as bot:
-            for chat_id, wilayah_id in db.active_subscriptions(conn):
-                delivery = db.claim_delivery(conn, chat_id, "announcement", ref, wilayah_id, datetime.now(UTC))
-                if delivery is None:
-                    skipped += 1
-                    continue
-                error = None
-                try:
-                    await bot.send_message(chat_id, text)
-                except Forbidden as exc:
-                    error = f"forbidden: {exc}"
-                    db.unsubscribe_blocked(conn, chat_id)
-                except TelegramError as exc:
-                    error = f"{type(exc).__name__}: {exc}"
-                    log.error("send to %s failed: %s", chat_id, error)
-                db.finish_delivery(conn, delivery, error)
-                sent, failed = sent + (error is None), failed + (error is not None)
-                await asyncio.sleep(0.05)
-    log.info("announcement %s: %d sent, %d failed, %d already had it", ref, sent, failed, skipped)
-    return 1 if failed else 0
+    with ConnectionPool(db.database_url(), min_size=1, max_size=2) as pool:
+        with pool.connection() as conn:
+            subscribers = db.active_subscriptions(conn)
+        now = datetime.now(UTC)
+        messages = [{"chat_id": chat_id, "kind": "announcement", "ref": ref, "wilayah_id": wilayah_id,
+                     "scheduled_for": now, "text": text, "parse_mode": None} for chat_id, wilayah_id in subscribers]
+        async with ExtBot(token, rate_limiter=AIORateLimiter(max_retries=3)) as bot:
+            result = await send_all(bot, pool, messages, PER_SECOND)
+    log.info("announcement %s: %d sent, %d failed, %d already had it", ref, result["sent"], result["failed"],
+             result["skipped"])
+    return 1 if result["failed"] else 0

@@ -13,7 +13,7 @@ dependencies = [
     "psycopg-pool>=3.3.4",
     "psycopg[binary]>=3.3.10",
     "python-dotenv>=1.2.4",
-    "python-telegram-bot[job-queue]>=22",
+    "python-telegram-bot[job-queue,rate-limiter]>=22",
 ]
 
 [project.scripts]

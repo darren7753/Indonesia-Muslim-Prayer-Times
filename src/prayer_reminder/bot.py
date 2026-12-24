@@ -20,8 +20,10 @@ import html
 import logging
 import os
 import sys
-from datetime import date, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
+from weakref import WeakValueDictionary
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -39,8 +41,10 @@ from telegram import (
 )
 from telegram.constants import ParseMode
 from telegram.ext import (
+    AIORateLimiter,
     Application,
     ApplicationBuilder,
+    BaseUpdateProcessor,
     CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
@@ -52,7 +56,7 @@ from prayer_reminder import db, rules_bot
 from prayer_reminder.kemenag import KemenagClient, KemenagError
 from prayer_reminder.messages import HELP, format_day, format_schedule, short_name
 from prayer_reminder.schedule import locations_for_day
-from prayer_reminder.sender import send_due
+from prayer_reminder.sender import SenderData, clean_up, send_due
 
 log = logging.getLogger("prayer_reminder.bot")
 
@@ -113,6 +117,25 @@ def months_to_backfill(today: date) -> list[str]:
 # ---------------- background work ----------------
 
 
+class PerChatProcessor(BaseUpdateProcessor):
+    """Handles chats side by side, so nobody waits for someone else's sign-up,
+    but the updates of one chat in order, so quick taps don't overtake each other."""
+
+    def __init__(self) -> None:
+        super().__init__(256)
+        self._locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
+
+    async def do_process_update(self, update: object, coroutine) -> None:
+        chat = update.effective_chat if isinstance(update, Update) else None
+        lock = self._locks.setdefault(chat.id if chat else 0, asyncio.Lock())
+        async with lock:
+            await coroutine
+
+    async def initialize(self) -> None: ...
+
+    async def shutdown(self) -> None: ...
+
+
 class DbtRefresher:
     """Runs `dbt build` for the bot's models after new data lands.
 
@@ -168,12 +191,17 @@ class DbtRefresher:
         return f
 
 
+def missing_months(pool: ConnectionPool, wilayah_id: int, today: date) -> list[str]:
+    with pool.connection() as conn:
+        return [m for m in months_to_backfill(today) if not db.has_monthly(conn, wilayah_id, m)]
+
+
 def backfill_months(pool: ConnectionPool, wilayah_id: int, today: date) -> int:
     """Fetch missing months for a new subscriber. Returns how many were stored."""
+    missing = missing_months(pool, wilayah_id, today)
+    if not missing:
+        return 0
     with pool.connection() as conn:
-        missing = [m for m in months_to_backfill(today) if not db.has_monthly(conn, wilayah_id, m)]
-        if not missing:
-            return 0
         run_id = db.start_run(conn, "subscribe-backfill", {"wilayah": wilayah_id, "bulan": missing})
         ok, errors = 0, []
         with KemenagClient() as api:
@@ -391,8 +419,12 @@ async def _ensure_schedule(ctx: ContextTypes.DEFAULT_TYPE, wilayah_id: int) -> d
         with pool.connection() as conn:
             return db.get_region(conn, wilayah_id)["timezone"]
     today = _local_today(await _run(timezone))
-    if await _run(backfill_months, pool, wilayah_id, today):
-        ctx.bot_data["dbt"].request()
+    if await _run(missing_months, pool, wilayah_id, today):
+        # One at a time: Kemenag limits the request rate, and the next person
+        # in the queue may want the same district.
+        async with ctx.bot_data["kemenag"]:
+            if await _run(backfill_months, pool, wilayah_id, today):
+                ctx.bot_data["dbt"].request()
     return today
 
 
@@ -409,7 +441,10 @@ async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def _post_init(app: Application) -> None:
-    app.bot_data["pool"].open(wait=True, timeout=30)
+    # The default is 5 threads on this server, and each database call uses one.
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(16))
+    for pool in ("pool", "sender_pool"):
+        app.bot_data[pool].open(wait=True, timeout=30)
     await app.bot.set_my_commands([
         BotCommand("location", "Choose or change your home district"),
         BotCommand("schedule", "Other districts by day and time"),
@@ -424,23 +459,31 @@ async def _post_init(app: Application) -> None:
     now = datetime.now()
     first = 60 - now.second - now.microsecond / 1e6 + 1
     app.job_queue.run_repeating(send_due, interval=60, first=first, name="send_due")
+    app.job_queue.run_daily(clean_up, time(3, 30, tzinfo=ZoneInfo("Asia/Jakarta")), name="clean_up")
     log.info("bot @%s ready; sender starts in %.0fs", app.bot.username, first)
 
 
 async def _post_shutdown(app: Application) -> None:
-    app.bot_data["pool"].close()
+    for pool in ("pool", "sender_pool"):
+        app.bot_data[pool].close()
 
 
 def build_app(token: str) -> Application:
     app = (
         ApplicationBuilder()
         .token(token)
+        .rate_limiter(AIORateLimiter(overall_max_rate=30, max_retries=3))
+        .concurrent_updates(PerChatProcessor())
         .post_init(_post_init)
         .post_shutdown(_post_shutdown)
         .build()
     )
-    app.bot_data["pool"] = ConnectionPool(db.database_url(), min_size=1, max_size=4, open=False,
-                                          check=ConnectionPool.check_connection)
+    # The sender has its own connections, so a rush of users can't delay reminders.
+    for pool, size in (("pool", 4), ("sender_pool", 2)):
+        app.bot_data[pool] = ConnectionPool(db.database_url(), min_size=1, max_size=size, open=False,
+                                            check=ConnectionPool.check_connection)
+    app.bot_data["sender_data"] = SenderData()
+    app.bot_data["kemenag"] = asyncio.Lock()
     app.bot_data["dbt"] = DbtRefresher()
     app.bot_data["ensure_schedule"] = _ensure_schedule
     # New messages only. Edits have no update.message, and a live location sends

@@ -12,11 +12,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
-from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-WEEK = 7 * 24 * 60
+DAY = 24 * 60
+WEEK = 7 * DAY
 
 
 @dataclass(frozen=True)
@@ -28,24 +28,30 @@ class Rule:
     id: int = 0
     created_at: datetime | None = field(default=None, compare=False)
 
-    @lru_cache(maxsize=1024)  # noqa: B019 - rules are small and immutable
     def minutes(self) -> frozenset[int]:
         """Minutes of the week covered (Monday 00:00 = 0). Start is included,
         end is not."""
-        start, end = _minute(self.start), _minute(self.end)
-        length = (end - start) % (24 * 60) or 24 * 60
-        return frozenset(((d - 1) * 24 * 60 + start + i) % WEEK for d in self.days for i in range(length))
+        start = _minute(self.start)
+        return frozenset(((d - 1) * DAY + start + i) % WEEK for d in self.days for i in range(self._length()))
+
+    def _length(self) -> int:
+        return (_minute(self.end) - _minute(self.start)) % DAY or DAY
+
+    def _covers(self, minute: int) -> bool:
+        """`minute` of the week, without building minutes()."""
+        start, length = _minute(self.start), self._length()
+        return any((minute - (d - 1) * DAY - start) % WEEK < length for d in self.days)
 
     def covers_at(self, at: datetime, timezone: str) -> bool:
         local = at.astimezone(ZoneInfo(timezone))
-        return (local.isoweekday() - 1) * 24 * 60 + _minute(local.time()) in self.minutes()
+        return self._covers((local.isoweekday() - 1) * DAY + _minute(local.time()))
 
     def applies_on(self, d: date) -> bool:
-        midnight = (d.isoweekday() - 1) * 24 * 60
-        return not self.minutes().isdisjoint(range(midnight, midnight + 24 * 60))
+        midnight = (d.isoweekday() - 1) * DAY
+        return not self.minutes().isdisjoint(range(midnight, midnight + DAY))
 
     def covers(self, d: date, jam: str) -> bool:
-        return (d.isoweekday() - 1) * 24 * 60 + _minute(time.fromisoformat(jam)) in self.minutes()
+        return self._covers((d.isoweekday() - 1) * DAY + _minute(time.fromisoformat(jam)))
 
 
 def _minute(t: time) -> int:

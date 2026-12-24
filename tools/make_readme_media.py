@@ -87,18 +87,24 @@ class Demo:
 
     def __init__(self, home: int | None, rules: list[Rule]) -> None:
         self.home, self.rules, self.sent, self.chat, self.frames = home, list(rules), set(), [], []
+        pool = NS(connection=lambda: nullcontext(None))
         self.ctx = NS(chat_data={}, bot=self, bot_data={
-            "pool": NS(connection=lambda: nullcontext(None)), "ensure_schedule": bot._ensure_schedule})
+            "pool": pool, "sender_pool": pool, "sender_data": sender.SenderData(), "ensure_schedule": bot._ensure_schedule})
         stubs = {
             "active_subscriptions": lambda _c: [(CHAT, self.home)],
             "list_rules": lambda _c, _chat: list(self.rules),
             "get_subscription": lambda _c, _chat: (self.home, True) if self.home else None,
             "get_region": self.region,
+            "get_regions": lambda c, wids: {w: self.region(c, w) for w in wids},
+            "subscribers_version": lambda _c: (self.home, tuple(self.rules)),
+            "all_rules": lambda _c: {CHAT: list(self.rules)},
             "list_regions": lambda _c, _level, parent=None: REGIONS[parent],
             "times_for_day": self.times,
+            "times_for_days": lambda c, wids, days: {(w, d): t for w in wids for d in days if (t := self.times(c, w, d))},
+            "handled_since": lambda _c, _since: {(CHAT, *key) for key in self.sent},
             "due_nightly": self.due_nightly,
-            "claim_delivery": self.claim,
-            "finish_delivery": lambda *_a: None,
+            "claim_deliveries": self.claim,
+            "finish_deliveries": lambda *_a: None,
             "has_monthly": lambda *_a: True,
             "add_rule": self.add_rule,
             "subscribe": self.subscribe,
@@ -117,17 +123,17 @@ class Demo:
         found = TIMES.get((wid, d.day)) if (d.year, d.month) == (2026, 12) else None
         return list(zip(WAKTU, found.split())) if found else []
 
-    def due_nightly(self, _c, hour):
+    def due_nightly(self, _c, hour, _limit):
         now = Clock.current
         if now.hour < hour:
             return []
         return [{"chat_id": CHAT, "wilayah_id": self.home, "besok": now.date() + timedelta(days=1),
                  "scheduled_for": now}]
 
-    def claim(self, _c, _chat, kind, ref, *_a):
-        new = (kind, ref) not in self.sent
-        self.sent.add((kind, ref))
-        return 1 if new else None
+    def claim(self, _c, messages):
+        new = {(CHAT, m["kind"], m["ref"]): 1 for m in messages if (m["kind"], m["ref"]) not in self.sent}
+        self.sent |= {(kind, ref) for _chat, kind, ref in new}
+        return new
 
     def add_rule(self, _c, _chat, rule):
         clash = overlapping(rule, self.rules)
@@ -352,7 +358,6 @@ async def render(browser, name: str, frames: list[dict]) -> None:
 
 async def main() -> None:
     bot.datetime = sender.datetime = Clock
-    sender.SEND_INTERVAL_SECONDS = 0
     OUT.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         sender.HEARTBEAT = Path(tmp) / "sender.heartbeat"
