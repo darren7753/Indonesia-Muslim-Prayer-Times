@@ -24,3 +24,6 @@ transform/.user.yml
 
 # Local working notes
 HANDOFF.md
+
+# Local shortcut that opens tools/usage_dashboard.py
+Bot Usage.command

@@ -2,8 +2,6 @@
 only reads the database.
 
     uv run --with streamlit streamlit run tools/usage_dashboard.py
-
-On a Mac, double-clicking tools/usage-dashboard.command does the same.
 """
 
 from __future__ import annotations
