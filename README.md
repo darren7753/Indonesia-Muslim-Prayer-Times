@@ -441,7 +441,7 @@ supabase/         the Edge Function that returns a user's times
 deploy/           systemd unit, crontab, job and health-check scripts
 announcements/    release notes sent through the bot
 tests/            pytest and node:test
-tools/            the load test, and scripts that make the video in this README
+tools/            the load test, a usage dashboard, and scripts that make the video in this README
 docs/media/       that video, with music and as a silent preview
 ```
 

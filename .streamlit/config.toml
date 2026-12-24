@@ -1,0 +1,7 @@
+# Used by tools/usage_dashboard.py, which is internal: only this computer can open it.
+[server]
+address = "localhost"
+showEmailPrompt = false
+
+[browser]
+gatherUsageStats = false
