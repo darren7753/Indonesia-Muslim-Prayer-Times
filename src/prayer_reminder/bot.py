@@ -65,7 +65,7 @@ COLUMNS = 2
 
 # Telegram Mini App: the page is in docs/dashboard, its data comes from
 # supabase/functions/prayer-dashboard.
-DASHBOARD_URL = "https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/dashboard/"
+DASHBOARD_URL = "https://darren7753.github.io/Indonesia-Muslim-Prayer-Times/dashboard/"
 
 
 # ---------------- pure helpers (unit-tested) ----------------

@@ -1,11 +1,11 @@
-# Indonesia Muslim Prayer Times Reminder
+# Indonesia Muslim Prayer Times
 
 A Telegram bot that reminds you of every prayer time for any of Indonesia's 7,284 districts (kecamatan), using the official schedule from Kemenag (the Ministry of Religious Affairs).
 
 <h3 align="center"><a href="https://t.me/darrens_prayer_times_bot">Open @darrens_prayer_times_bot in Telegram</a></h3>
 
 <p align="center">
-<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times-Reminder/media/demo.mp4"><img src="docs/media/demo-a344c1.webp" width="640" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong as a recurring location for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
+<a href="https://darren7753.github.io/Indonesia-Muslim-Prayer-Times/media/demo.mp4"><img src="docs/media/demo-a344c1.webp" width="640" alt="Video of the bot on a phone: sign up and choose Kelapa Gading, add Serpong as a recurring location for office hours, get tomorrow's schedule at 21:00, then a day of reminders that switches to Serpong at 08:00 and back at 17:00, and the dashboard with a live countdown"></a><br>
 <sub>▶ Click the video to watch it with music</sub>
 </p>
 
@@ -371,7 +371,7 @@ To set up a new server:
 ```bash
 useradd --system --create-home --home-dir /opt/prayer --shell /bin/bash prayer
 su - prayer -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
-su - prayer -c 'git clone https://github.com/darren7753/Indonesia-Muslim-Prayer-Times-Reminder.git app && cd app && ~/.local/bin/uv sync --no-group dev'
+su - prayer -c 'git clone https://github.com/darren7753/Indonesia-Muslim-Prayer-Times.git app && cd app && ~/.local/bin/uv sync --no-group dev'
 # copy .env to /opt/prayer/app/.env (chmod 600), then:
 su - prayer -c 'cd app && ~/.local/bin/uv run --no-sync --env-file .env dbt deps'
 cp /opt/prayer/app/deploy/prayer-bot.service /etc/systemd/system/ && systemctl enable --now prayer-bot
